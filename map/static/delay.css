@@ -36,13 +36,14 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--ink); font: 15px/1.4 var(--font); overflow: hidden; }
-#map { position: fixed; inset: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.4 var(--font); }
+#stage { position: relative; height: clamp(440px, 78svh, 860px); overflow: hidden; }
+#map { position: absolute; inset: 0; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 button, select { font: inherit; color: inherit; }
 
 #panel {
-  position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; max-height: 58vh; display: flex; flex-direction: column;
+  position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; max-height: 62%; display: flex; flex-direction: column;
   background: var(--surface); border-radius: 18px 18px 0 0; box-shadow: var(--shadow);
   padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
 }
@@ -122,3 +123,19 @@ legend { padding: 0; margin-bottom: 4px; font-size: 12px; font-weight: 700; colo
 .seg button small { display: block; font-size: 11px; font-weight: 400; opacity: 0.85; }
 .seg.wrap button { padding-top: 4px; padding-bottom: 4px; }
 .hint { margin: 4px 0 0; font-size: 12px; color: var(--mute); }
+
+/* Verspaetungsgruende unter der Karte */
+#reasons { max-width: 720px; margin: 0 auto; padding: 28px 16px calc(40px + env(safe-area-inset-bottom)); }
+#reasons h2 { margin: 0 0 4px; font-size: 22px; }
+#reasons .lead { margin: 0 0 16px; color: var(--mute); }
+.reasons { list-style: none; margin: 0; padding: 0; }
+.reasons li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.reasons .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.reasons .nm { font-size: 16px; }
+.reasons .pc { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reasons .track { height: 6px; margin-top: 6px; border-radius: 3px; background: var(--sunken); overflow: hidden; }
+.reasons .fill { height: 100%; border-radius: 3px; background: var(--primary); }
+.reasons li.none .fill { background: var(--line-ui); }
+.reasons li.zero .nm, .reasons li.zero .pc { color: var(--mute); font-weight: 400; }
+.mute { color: var(--mute); font-size: 13px; margin: 10px 0 0; }
+#reasons .how { margin-top: 14px; }

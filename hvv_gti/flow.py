@@ -23,6 +23,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 from collections import Counter, defaultdict
@@ -34,14 +35,14 @@ log = logging.getLogger("hvv_gti.flow")
 
 TZ = ZoneInfo("Europe/Berlin")
 MEASUREMENT = "hvv_network_stop"
-VERSION = 1
+VERSION = 2  # 2: Tagesdateien enthalten die Verspaetungsgruende ("r")
 MIN_OFFSET_S, MAX_OFFSET_S = 1, 1800  # plausibler Abstand zweier Halte
 
 # Tageszeiten (Ortsstunde der Abfahrt im Abschnittsanfang) und Tagesarten
 PARTS = ((22, 5, "Nacht"), (5, 9, "Früh"), (9, 15, "Tagsüber"), (15, 19, "Nachmittag"), (19, 22, "Abend"))
 PART_NAMES = [p[2] for p in PARTS]
 PART_HOURS = [f"{p[0]}–{p[1]} Uhr" for p in PARTS]  # Ortszeit der planmaessigen Abfahrt am Anfang des Abschnitts
-DAYTYPES = ("Werktag", "Samstag", "Sonntag/Feiertag")
+DAYTYPES = ("Werktag", "Sa/So/Feiertag")
 
 
 def part_of(hour: int) -> int:
@@ -65,7 +66,7 @@ def _easter(year: int) -> date:
 
 
 def holidays(year: int) -> set[date]:
-    """Gesetzliche Feiertage in Hamburg (der HVV faehrt an ihnen den Sonntagsfahrplan)."""
+    """Gesetzliche Feiertage in Hamburg (der HVV faehrt an ihnen einen Wochenendfahrplan)."""
     easter = _easter(year)
     days = [date(year, 1, 1), date(year, 5, 1), date(year, 10, 3), date(year, 10, 31), date(year, 12, 25), date(year, 12, 26)]
     days += [easter + timedelta(days=n) for n in (-2, 1, 39, 50)]  # Karfreitag, Ostermontag, Himmelfahrt, Pfingstmontag
@@ -73,10 +74,8 @@ def holidays(year: int) -> set[date]:
 
 
 def daytype_of(day: date) -> int:
-    """0 Werktag, 1 Samstag, 2 Sonntag oder Feiertag."""
-    if day.weekday() == 6 or day in holidays(day.year):
-        return 2
-    return 1 if day.weekday() == 5 else 0
+    """0 Werktag (Mo-Fr), 1 Samstag, Sonntag oder Feiertag (gleicher Fahrplanrhythmus, deshalb zusammengelegt)."""
+    return 1 if day.weekday() >= 5 or day in holidays(day.year) else 0
 
 
 # ---------------------------------------------------------------- Topologie
@@ -235,12 +234,89 @@ def pair_day(rows, edges, lo: float, hi: float) -> dict[str, dict[int, list[int]
     return out
 
 
+# ---------------------------------------------------------------- Verspaetungsgruende
+
+DELAYED_S = 240  # "verspaetet" wie im Routenplaner: mehr als 3 min
+MATCH_S = 330  # eine Meldung gilt fuer einen Halt, wenn sie innerhalb dieser Zeit (Erfassung alle 5 min) um ihn herum aktiv war
+CATEGORIES = (
+    "Betriebsablauf", "Störungen an der Strecke", "Fahrzeuge", "Bauarbeiten", "Einsätze und Zwischenfälle",
+    "Personal und Streik", "Anschlüsse und Fahrgäste", "Sonstiges", "Wetter und Natur", "Keine Angabe",
+)
+NONE = len(CATEGORIES) - 1
+# Erfassung der Stoerungsmeldungen (announcements.py): S5 und S7 seit dem ersten Lauf, alle anderen Linien erst ab diesem Tag.
+# Davor ist "keine Meldung" nur "nicht erfasst" und darf nicht als "Keine Angabe" zaehlen.
+REASON_SINCE = {"S5": date(2026, 10, 28), "S7": date(2026, 10, 28)}
+REASON_SINCE_DEFAULT = date(2026, 12, 3)
+_CATEGORY_WORDS = (  # (Teilwort des GTI-Grundes, Kategorie); die erste Uebereinstimmung gilt
+    ("STAFF", 5), ("STRIKE", 5),
+    ("WEATHER", 8), ("STORM", 8), ("SNOW", 8), ("ICE", 8), ("FLOOD", 8), ("TREE", 8), ("ANIMAL", 8),
+    ("VEHICLE", 2), ("TECHNICAL", 2), ("BREAKDOWN", 2),
+    ("ROADWORKS", 3), ("CONSTRUCTION", 3), ("MAINTENANCE", 3),
+    ("ROUTE_BLOCKAGE", 1), ("SIGNAL", 1), ("SWITCH", 1), ("POINT_", 1), ("OVERHEAD", 1), ("TRACK", 1), ("INFRASTRUCTURE", 1), ("POWER", 1),
+    ("POLICE", 4), ("FIRE", 4), ("ACCIDENT", 4), ("DEMONSTRATION", 4), ("EMERGENCY", 4), ("MEDICAL", 4), ("PERSON", 4), ("SECURITY", 4),
+    ("PASSENGER", 6), ("CONNECTION", 6),
+    ("SERVICE_FAILURE", 0), ("CONGESTION", 0), ("OPERATION", 0), ("TRAFFIC", 0), ("DISPOSITIVE", 0), ("SCHEDULE", 0),
+    ("SPECIAL_EVENT", 7),
+)
+
+
+def category_of(reason: str, planned: bool) -> int | None:
+    """GTI-Grund einer Stoerungsmeldung -> Kategorie; None bei UNDEFINED_PROBLEM (kein Grund genannt, meist Aufzug, Fahrplandaten, Hinweise)."""
+    reason = (reason or "").upper()
+    if not reason or reason == "UNDEFINED_PROBLEM":
+        return None
+    if reason == "ROAD_CLOSED":  # geplant = Sperrung wegen Bauarbeiten, sonst eine Streckenstoerung
+        return 3 if planned else 1
+    for word, cat in _CATEGORY_WORDS:
+        if re.search(r"(^|_)" + re.escape(word), reason):  # am Wortanfang: "ICE" trifft nicht POLICE_REQUEST
+            return cat
+    return 7
+
+
+def reasons_day(rows, announcements, lo: float, hi: float, day: date) -> dict[str, dict[int, list[int]]]:
+    """Verspaetete Halte (>= DELAYED_S) je Linie und Tageszeit samt Gruenden: Linie -> Tageszeit -> [verspaetet, n je Kategorie].
+
+    Ein Halt bekommt jeden Grund der Meldungen, die fuer seine Linie rund um die tatsaechliche Zeit aktiv waren, sonst "Keine Angabe".
+    Das ist eine zeitliche Zuordnung, kein Nachweis der Ursache. Linien ohne Erfassung an diesem Tag fehlen im Ergebnis."""
+    import bisect
+
+    active: dict[tuple[str, int], list[float]] = defaultdict(list)
+    for t, line, reason, planned in announcements:
+        cat = category_of(reason, planned)
+        if cat is not None:
+            active[(line, cat)].append(t)
+    for times in active.values():
+        times.sort()
+    by_line: dict[str, list[tuple[int, list[float]]]] = defaultdict(list)
+    for (line, cat), times in active.items():
+        by_line[line].append((cat, times))
+    out: dict[str, dict[int, list[int]]] = {}
+    for t, line, direction, station, kind, delay in rows:
+        if delay < DELAYED_S or not lo <= t < hi or day < REASON_SINCE.get(line, REASON_SINCE_DEFAULT):
+            continue
+        actual = t + delay
+        hit = []
+        for cat, times in by_line.get(line, ()):
+            i = bisect.bisect_left(times, actual - MATCH_S)
+            if i < len(times) and times[i] <= actual + MATCH_S:
+                hit.append(cat)
+        cell = out.setdefault(line, {}).setdefault(part_of(datetime.fromtimestamp(t, TZ).hour), [0] * (len(CATEGORIES) + 1))
+        cell[0] += 1
+        for cat in hit or (NONE,):
+            cell[1 + cat] += 1
+    return out
+
+
 # ---------------------------------------------------------------- Tagesdateien und Auswahl
 
 def day_bounds(day: date) -> tuple[float, float]:
     start = datetime(day.year, day.month, day.day, tzinfo=TZ)
     end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=TZ)
     return start.timestamp(), end.timestamp()
+
+
+def _line_order(line: str) -> tuple:
+    return (line[0], int(line[1:]) if line[1:].isdigit() else 0, line)
 
 
 class Flow:
@@ -273,7 +349,7 @@ class Flow:
         return {
             "days": len(have), "first": have[0].isoformat() if have else None, "last": have[-1].isoformat() if have else None,
             "parts": PART_NAMES, "partHours": PART_HOURS, "daytypes": list(DAYTYPES),
-            "lines": sorted({e["line"] for e in self.topology.edges.values()}, key=lambda l: (l[0], int(l[1:]) if l[1:].isdigit() else 0, l)),
+            "lines": sorted({e["line"] for e in self.topology.edges.values()}, key=_line_order),
         }
 
     def select(self, period: int, daytype: int | None, part: int | None, lines: set[str] | None, modes: set[str] | None) -> dict:
@@ -296,11 +372,21 @@ class Flow:
         edges = self.topology.edges
         agg: dict[str, list[int]] = {}
         used = 0
+        why = [0] * (len(CATEGORIES) + 1)
+        used_days: list[date] = []
         for day in wanted:
             data = self._load(day)
             if not data or not data.get("rows"):
                 continue
             used += 1
+            used_days.append(day)
+            for line, parts in (data.get("r") or {}).items():
+                if (lines and line not in lines) or (modes and line[:1] not in modes):
+                    continue
+                for p, cell in parts.items():
+                    if part is None or int(p) == part:
+                        for i in range(len(why)):
+                            why[i] += cell[i]
             for eid, parts in data.get("e", {}).items():
                 e = edges.get(eid)
                 if e is None or (lines and e["line"] not in lines) or (modes and e["line"][:1] not in modes):
@@ -335,7 +421,11 @@ class Flow:
                 "gain": round(100 * gained / n), "loss": round(100 * lost / n), "amb": g["amb"][side], "end": side == "arr",
                 "by": [[l, d, c, round(t / c)] for l, d, c, t in by],
             })
-        out = {"period": period, "days": used, "edges": result}
+        known = {e["line"] for e in edges.values() if (not lines or e["line"] in lines) and (not modes or e["line"][:1] in modes)}
+        covered = sorted((l for l in known if any(d >= REASON_SINCE.get(l, REASON_SINCE_DEFAULT) for d in used_days)), key=_line_order)
+        reasons = {"delayed": why[0], "items": [[CATEGORIES[i], why[1 + i]] for i in range(len(CATEGORIES))], "lines": covered,
+                   "since": {l: REASON_SINCE.get(l, REASON_SINCE_DEFAULT).isoformat() for l in covered}, "asof": used_days[-1].isoformat() if used_days else None}
+        out = {"period": period, "days": used, "edges": result, "reasons": reasons}
         with self._lock:
             if len(self._cache) > 24:
                 self._cache.clear()
@@ -390,8 +480,13 @@ class FlowJob:
         rows = self.reader.stop_rows(lo, hi + 1200)
         edges = list(self.topology.edges.values())
         data = pair_day(rows, edges, lo, hi)
+        try:
+            announcements = self.reader.announcement_rows(lo - 600, hi + 600)
+        except (OSError, AttributeError):  # Leser ohne Meldungen: nur die Abschnitte werden gerechnet
+            announcements = []
+        why = reasons_day(rows, announcements, lo, hi, day)
         final = hi + 3 * 3600 < self.now()  # nach Tagesende ist nichts mehr nachzutragen (ein paar Stunden Puffer)
-        body = {"v": VERSION, "date": day.isoformat(), "topo": self.topology.signature(), "final": final, "rows": len(rows), "e": {k: {str(p): s for p, s in v.items()} for k, v in data.items()}}
+        body = {"v": VERSION, "date": day.isoformat(), "topo": self.topology.signature(), "final": final, "rows": len(rows), "r": {l: {str(p): c for p, c in v.items()} for l, v in why.items()}, "e": {k: {str(p): s for p, s in v.items()} for k, v in data.items()}}
         tmp = self._path(day).with_suffix(".tmp")
         tmp.write_text(json.dumps(body, separators=(",", ":")), "utf-8")
         os.replace(tmp, self._path(day))
@@ -427,7 +522,7 @@ class FlowJob:
             if meta is None:
                 if back < 60:  # sehr alte Tage ohne Daten nicht dauernd neu abfragen: eine leere Datei merkt sich das
                     must.append(day)
-            elif back <= 1 or not meta.get("final"):
+            elif back <= 1 or not meta.get("final") or meta.get("v", 1) < VERSION:
                 must.append(day)
             elif meta.get("topo", 0) < self.topology.signature() and meta.get("rows"):
                 stale.append(day)

@@ -10,10 +10,17 @@ log = logging.getLogger("hvv_gti.announcements")
 MEASUREMENT = "hvv_announcement"
 
 
+# Alle S- und U-Bahn-Linien: die Verspaetungskarte (hvv_gti/flow.py) ordnet verspaeteten Halten die Meldungen der Linie zu.
+# Seit 2026-12-03 werden sie erfasst; S5 und S7 liefen schon vorher (REASON_SINCE in flow.py).
+RAIL_LINES = ("S1", "S11", "S2", "S21", "S3", "S31", "S5", "S7", "U1", "U2", "U3", "U4")
+
+
 def tracked_lines(cfg: Config) -> set[str]:
     lines = {route.line for route in cfg.routes}
     if cfg.corridor:
         lines |= {line for line, _ in cfg.corridor.lines}
+    if cfg.network:
+        lines |= set(RAIL_LINES)
     return lines
 
 

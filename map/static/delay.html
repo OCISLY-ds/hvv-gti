@@ -13,6 +13,8 @@
 <link rel="stylesheet" href="delay.css">
 </head>
 <body>
+<main>
+<div id="stage">
 <div id="map" role="application" aria-label="Karte der S- und U-Bahn-Abschnitte, gefärbt nach Zeitgewinn und Zeitverlust"></div>
 
 <aside id="panel" aria-labelledby="ptitle">
@@ -53,8 +55,7 @@
         <div class="seg" id="f-day" role="group">
           <button type="button" data-v="" aria-pressed="true">Alle</button>
           <button type="button" data-v="0" aria-pressed="false">Mo–Fr</button>
-          <button type="button" data-v="1" aria-pressed="false">Sa</button>
-          <button type="button" data-v="2" aria-pressed="false">So/Fei</button>
+          <button type="button" data-v="1" aria-pressed="false">Sa, So, Feiertag</button>
         </div>
       </fieldset>
       <fieldset>
@@ -100,10 +101,34 @@
 
     <div class="foot">
       <a href="./">← Routenplaner</a>
+      <a href="#reasons" id="to-reasons">Gründe ↓</a>
       <button type="button" id="theme" class="ico" aria-label="Hell/Dunkel umschalten"></button>
     </div>
   </div>
 </aside>
+
+</div>
+
+<section id="reasons" aria-labelledby="h-reasons" hidden>
+  <h2 id="h-reasons">Verspätungsgründe</h2>
+  <p class="lead">Anteil an den verspäteten Halten (mehr als 3 Minuten). Bei einem Zug kann es mehrere Verspätungsgründe geben.</p>
+  <ul id="reason-list" class="reasons"></ul>
+  <p id="reason-note" class="mute"></p>
+  <p id="reason-source" class="mute"></p>
+  <details class="how">
+    <summary>So wird zugeordnet</summary>
+    <p>Ein verspäteter Halt bekommt jeden Grund der Störungsmeldungen, die für seine Linie zum Zeitpunkt des Halts aktiv waren (Erfassung alle 5 Minuten). Ohne aktive Meldung mit Grund zählt er als „Keine Angabe“. Das ist eine zeitliche Zuordnung und kein Nachweis der Ursache.</p>
+    <ul>
+      <li><b>Betriebsablauf:</b> Betriebsstörung, Verkehrsaufkommen</li>
+      <li><b>Störungen an der Strecke:</b> Streckenblockade, ungeplante Sperrung</li>
+      <li><b>Bauarbeiten:</b> Bauarbeiten, geplante Sperrung</li>
+      <li><b>Einsätze und Zwischenfälle:</b> Polizei, Feuerwehr, Unfall, Demonstration</li>
+      <li><b>Sonstiges:</b> Veranstaltungen und nicht zuordenbare Gründe</li>
+      <li>Meldungen ohne genannten Grund (etwa Aufzug außer Betrieb) zählen nicht als Grund.</li>
+    </ul>
+  </details>
+</section>
+</main>
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/pmtiles.js"></script>

@@ -150,6 +150,7 @@
     }
     pushData();
     renderRanking();
+    renderReasons(result.reasons);
     const total = result.edges.reduce((sum, e) => sum + e.n, 0);
     const days = result.days;
     setStatus(days ? `${nf.format(total)} ausgewertete Fahrtabschnitte aus ${days} ${days === 1 ? "Tag" : "Tagen"} mit Messdaten.` : "Für diese Auswahl gibt es noch keine Messdaten.");
@@ -159,6 +160,60 @@
     const el = $("status");
     el.textContent = text;
     el.classList.toggle("err", !!error);
+  }
+
+  // ---- Verspaetungsgruende (unter der Karte) ----
+  const DATE_FMT = new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  function fmtPercent(share) { // 33 %, 9,3 %, 0,2 %: unter 10 eine Nachkommastelle
+    const pct = share * 100;
+    if (pct === 0) return "0 %";
+    if (pct < 0.05) return "<0,1 %";
+    return (pct < 9.95 ? pct.toFixed(1).replace(".", ",") : String(Math.round(pct))) + " %";
+  }
+  const fmtDay = (iso) => DATE_FMT.format(new Date(iso + "T00:00:00Z"));
+
+  function renderReasons(r) {
+    const box = $("reasons");
+    if (!r) { box.hidden = true; return; }
+    box.hidden = false;
+    const list = $("reason-list"), note = $("reason-note"), source = $("reason-source");
+    list.replaceChildren();
+    if (!r.delayed) {
+      note.textContent = r.lines.length
+        ? "Für diese Auswahl gibt es keine verspäteten Halte mit Meldungsdaten."
+        : "Für diese Auswahl liegen noch keine Störungsmeldungen vor. Erfasst werden sie für S5 und S7 seit dem 28.10.2026 und für alle anderen S- und U-Bahn-Linien seit dem 3.12.2026.";
+      source.textContent = "";
+      return;
+    }
+    const items = r.items.map(([name, count]) => ({ name, share: count / r.delayed, none: name === "Keine Angabe" }));
+    items.sort((a, b) => (a.none - b.none) || b.share - a.share); // "Keine Angabe" steht immer unten
+    for (const it of items) {
+      const li = document.createElement("li");
+      li.className = (it.none ? "none " : "") + (it.share === 0 ? "zero" : "");
+      const top = document.createElement("div");
+      top.className = "top";
+      const nm = document.createElement("span");
+      nm.className = "nm";
+      nm.textContent = it.name;
+      const pc = document.createElement("span");
+      pc.className = "pc";
+      pc.textContent = fmtPercent(it.share);
+      top.append(nm, pc);
+      const track = document.createElement("div");
+      track.className = "track";
+      track.setAttribute("aria-hidden", "true");
+      const fill = document.createElement("div");
+      fill.className = "fill";
+      fill.style.width = Math.min(100, it.share * 100) + "%";
+      track.append(fill);
+      li.append(top, track);
+      list.append(li);
+    }
+    const groups = new Map(); // Linien nach Beginn der Erfassung gruppieren: "S5, S7 (seit 28.10.), S1, U1 (seit 3.12.)"
+    for (const l of r.lines) groups.set(r.since[l], [...(groups.get(r.since[l]) || []), l]);
+    const covered = [...groups].sort().map(([d, ls]) => `${ls.join(", ")} (seit ${Number(d.slice(8))}.${Number(d.slice(5, 7))}.)`).join("; ");
+    note.textContent = `${nf.format(r.delayed)} verspätete Halte ausgewertet. Einbezogene Linien: ${covered}.`;
+    source.textContent = `Quelle: HVV Geofox (Störungsmeldungen), eigene Messungen und Berechnungen. Stand: ${fmtDay(r.asof)}.`;
   }
 
   function lineText(e) {
@@ -433,5 +488,5 @@
   }
 
   window.addEventListener("DOMContentLoaded", init);
-  window.__delay = { fmtSec, normalize, midpoint }; // fuer Tests
+  window.__delay = { fmtSec, normalize, midpoint, fmtPercent }; // fuer Tests
 })();

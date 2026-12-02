@@ -625,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
             part = None if arg("part") in ("", "all") else int(arg("part"))
             lines = {x for x in arg("lines").split(",") if x}
             modes = {x for x in arg("mode").split(",") if x}
-            if not 1 <= period <= 365 or (day is not None and not 0 <= day <= 2) or (part is not None and not 0 <= part <= 4) or len(lines) > 40:
+            if not 1 <= period <= 365 or (day is not None and not 0 <= day <= 1) or (part is not None and not 0 <= part <= 4) or len(lines) > 40:
                 raise ValueError
             if not all(re.fullmatch(r"[SU]\d{1,3}", l) for l in lines) or not modes <= {"S", "U"}:
                 raise ValueError

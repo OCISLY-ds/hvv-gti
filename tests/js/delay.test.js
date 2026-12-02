@@ -10,7 +10,7 @@ const vm = require("node:vm");
 const src = fs.readFileSync(path.join(__dirname, "../../map/static/delay.js"), "utf8");
 const sandbox = { window: { addEventListener() {} }, localStorage: { getItem() { return null; }, setItem() {} } };
 vm.runInNewContext(src, sandbox);
-const { fmtSec, normalize, midpoint } = sandbox.window.__delay;
+const { fmtSec, normalize, midpoint, fmtPercent } = sandbox.window.__delay;
 
 test("Sekunden mit Vorzeichen und echtem Minuszeichen", () => {
   assert.equal(fmtSec(31.4), "+31 s");
@@ -32,4 +32,14 @@ test("Mitte einer Linie liegt nach Streckenlaenge in der Mitte", () => {
   assert.ok(Math.abs(x - 10.002) < 1e-9 && Math.abs(y - 53.5) < 1e-9);
   const [px, py] = midpoint([[10, 53.5], [10, 53.5]]);
   assert.deepEqual([px, py], [10, 53.5]);
+});
+
+test("Prozentangaben wie in der Vorlage: unter 10 eine Nachkommastelle", () => {
+  assert.equal(fmtPercent(0.33), "33 %");
+  assert.equal(fmtPercent(0.093), "9,3 %");
+  assert.equal(fmtPercent(0.03), "3,0 %");
+  assert.equal(fmtPercent(0.002), "0,2 %");
+  assert.equal(fmtPercent(0), "0 %");
+  assert.equal(fmtPercent(0.0001), "<0,1 %");
+  assert.equal(fmtPercent(0.996), "100 %");
 });

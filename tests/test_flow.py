@@ -37,13 +37,14 @@ class CalendarTest(unittest.TestCase):
 
     def test_day_types_with_hamburg_holidays(self):
         self.assertEqual(flow.daytype_of(date(2026, 12, 2)), 0)  # Mittwoch
-        self.assertEqual(flow.daytype_of(date(2026, 12, 5)), 1)  # Samstag
-        self.assertEqual(flow.daytype_of(date(2026, 12, 6)), 2)  # Sonntag
-        self.assertEqual(flow.daytype_of(date(2026, 10, 31)), 2)  # Reformationstag (Samstag), in Hamburg Feiertag
-        self.assertEqual(flow.daytype_of(date(2026, 12, 25)), 2)
-        self.assertEqual(flow.daytype_of(date(2026, 4, 3)), 2)  # Karfreitag 2026
-        self.assertEqual(flow.daytype_of(date(2026, 4, 6)), 2)  # Ostermontag 2026
-        self.assertEqual(flow.daytype_of(date(2026, 5, 14)), 2)  # Himmelfahrt 2026
+        self.assertEqual(flow.daytype_of(date(2026, 12, 5)), 1)  # Samstag, Sonntag und Feiertage sind eine Kategorie
+        self.assertEqual(flow.daytype_of(date(2026, 12, 6)), 1)  # Sonntag
+        self.assertEqual(flow.daytype_of(date(2026, 11, 2)), 0)  # Montag ohne Feiertag
+        self.assertEqual(flow.daytype_of(date(2026, 12, 25)), 1)
+        self.assertEqual(flow.daytype_of(date(2026, 4, 3)), 1)  # Karfreitag 2026
+        self.assertEqual(flow.daytype_of(date(2026, 4, 6)), 1)  # Ostermontag 2026
+        self.assertEqual(flow.daytype_of(date(2026, 5, 14)), 1)  # Himmelfahrt 2026
+        self.assertEqual(flow.daytype_of(date(2026, 10, 30)), 0)  # Freitag vor dem Reformationstag (Samstag 31.10.)
 
 
 class PairingTest(unittest.TestCase):
@@ -148,6 +149,51 @@ class TopologyTest(unittest.TestCase):
             self.assertEqual(amb, {("A", "B"): False, ("B", "C"): True, ("D", "C"): False, ("C", "B"): True})  # nur die Abschnitte, die es in beiden Richtungen gibt
 
 
+class ReasonsTest(unittest.TestCase):
+    day = date(2026, 12, 3)
+
+    def test_category_mapping(self):
+        c = flow.category_of
+        self.assertEqual(c("ROADWORKS", True), 3)
+        self.assertEqual(c("ROAD_CLOSED", True), 3)  # geplante Sperrung = Bauarbeiten
+        self.assertEqual(c("ROAD_CLOSED", False), 1)
+        self.assertEqual((c("ROUTE_BLOCKAGE", False), c("SERVICE_FAILURE", False), c("CONGESTION", False)), (1, 0, 0))
+        self.assertEqual((c("POLICE_REQUEST", False), c("FIRE_BRIGADE_SAFETY_CHECKS", False), c("DEMONSTRATION", False)), (4, 4, 4))
+        self.assertEqual((c("SPECIAL_EVENT", False), c("SOMETHING_NEW", False)), (7, 7))  # Unbekanntes: Sonstiges
+        self.assertEqual((c("STAFF_ABSENCE", False), c("WEATHER_CONDITIONS", False), c("VEHICLE_ON_THE_LINE", False)), (5, 8, 2))
+        self.assertEqual(c("ICE_ON_TRACK", False), 8)  # Wortanfang: ICE (Eis) ja, POLICE nein
+        self.assertIsNone(c("UNDEFINED_PROBLEM", False))  # kein Grund genannt (Aufzug, Fahrplandaten ...)
+
+    def rows(self, *items):
+        """items: (Stunde, Minute, Linie, Verspaetung s)"""
+        return [(ts(self.day, h, m), line, "Z", "A", "departure", delay) for h, m, line, delay in items]
+
+    def test_counts_only_delayed_stops_and_assigns_every_active_reason(self):
+        lo, hi = flow.day_bounds(self.day)
+        ann = [(ts(self.day, 8, 0), "S1", "ROADWORKS", True), (ts(self.day, 8, 2), "S1", "POLICE_REQUEST", False), (ts(self.day, 8, 0), "S3", "STAFF_ABSENCE", False)]
+        rows = self.rows((8, 0, "S1", 300), (8, 0, "S1", 120), (8, 0, "S3", 300), (12, 0, "S1", 900))  # 2. Halt nur 2 min spaet
+        out = flow.reasons_day(rows, ann, lo, hi, self.day)
+        cell = out["S1"][2]  # 8 Uhr = Frueh? Tageszeit 1; 12 Uhr = Tagsueber 2
+        self.assertEqual(out["S1"][1][:1], [1])
+        self.assertEqual((out["S1"][1][1 + 3], out["S1"][1][1 + 4], out["S1"][1][1 + flow.NONE]), (1, 1, 0))  # Bauarbeiten und Einsaetze
+        self.assertEqual((cell[0], cell[1 + flow.NONE]), (1, 1))  # um 12 Uhr war keine Meldung aktiv
+        self.assertEqual(out["S3"][1][1 + 5], 1)  # Personal
+
+    def test_lines_without_recording_do_not_count(self):
+        lo, hi = flow.day_bounds(date(2026, 12, 2))
+        rows = [(ts(date(2026, 12, 2), 9), "S1", "Z", "A", "departure", 600), (ts(date(2026, 12, 2), 9), "S5", "Z", "A", "departure", 600)]
+        out = flow.reasons_day(rows, [], lo, hi, date(2026, 12, 2))
+        self.assertEqual(set(out), {"S5"})  # S1 wird erst ab 3.12. erfasst: "nicht erfasst" ist nicht "Keine Angabe"
+
+    def test_match_window_uses_actual_time(self):
+        lo, hi = flow.day_bounds(self.day)
+        ann = [(ts(self.day, 8, 10), "S1", "ROUTE_BLOCKAGE", False)]
+        early = flow.reasons_day(self.rows((8, 0, "S1", 300)), ann, lo, hi, self.day)  # tatsaechlich 8:05, Meldung 8:10 liegt innerhalb von 330 s
+        late = flow.reasons_day(self.rows((7, 0, "S1", 300)), ann, lo, hi, self.day)
+        self.assertEqual(early["S1"][1][1 + 1], 1)
+        self.assertEqual(late["S1"][1][1 + flow.NONE], 1)
+
+
 class FlowSelectTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -176,7 +222,7 @@ class FlowSelectTest(unittest.TestCase):
         self.assertAlmostEqual(g["se"], round(((((20 * 3600 + 20 * 900) / 40) - 15 ** 2) / 40) ** 0.5, 1), 1)
 
     def test_filters_for_line_mode_daytype_part_and_period(self):
-        wed, sat = date(2026, 11, 18), date(2026, 11, 14)
+        wed, sat = date(2026, 11, 18), date(2026, 11, 14)  # Mittwoch, Samstag
         self.write(wed, {self.e1["id"]: {"1": [4, 240, 14400, 0, 4], "2": [6, -60, 3600, 1, 0]}})
         self.write(sat, {self.e1["id"]: {"2": [10, 0, 0, 0, 0]}})
         ok = lambda **kw: {k: v for k, v in self.flow.select(**{"period": 30, "daytype": None, "part": None, "lines": None, "modes": None, **kw}).items() if k != "edges"}
@@ -197,6 +243,27 @@ class FlowSelectTest(unittest.TestCase):
         self.flow._cache.clear()
         (g,) = [e for e in self.flow.select(30, None, None, None, None)["edges"] if e["k"] == "Master:B>Master:C"]
         self.assertEqual((g["mean"], g["end"]), (60.0, True))
+
+    def test_reasons_follow_the_filters_and_report_coverage(self):
+        cells = lambda delayed, **cat: [delayed] + [cat.get(str(i), 0) for i in range(len(flow.CATEGORIES))]
+        day = date(2026, 12, 3)
+        data = {"S1": {"1": cells(10, **{"3": 4, "9": 6})}, "S5": {"1": cells(5, **{"3": 5})}}
+        (self.dir / f"{day.isoformat()}.json").write_text(json.dumps({"v": 2, "rows": 9, "r": data, "e": {}}))
+        for line in ("S1", "S5"):
+            self.topo.edges[line] = edge("A", "B", line=line)
+        r = self.flow.select(30, None, None, None, None)["reasons"]
+        self.assertEqual((r["delayed"], dict(r["items"])["Bauarbeiten"], dict(r["items"])["Keine Angabe"]), (15, 9, 6))
+        self.assertEqual((r["lines"], r["asof"]), (["S1", "S3", "S5"], "2026-12-03"))  # S3 steht in der Abschnittsliste des Tests
+        only = self.flow.select(30, None, None, {"S5"}, None)["reasons"]
+        self.assertEqual((only["delayed"], only["lines"]), (5, ["S5"]))
+        self.assertEqual(self.flow.select(30, None, 2, None, None)["reasons"]["delayed"], 0)
+
+    def test_weekend_and_holidays_are_one_daytype(self):
+        sun, sat, mon = date(2026, 11, 22), date(2026, 11, 21), date(2026, 11, 23)
+        for d, n in ((sun, 3), (sat, 4), (mon, 5)):
+            self.write(d, {self.e1["id"]: {"2": [n, 0, 0, 0, 0]}})
+        self.assertEqual(self.flow.select(30, 1, None, None, None)["edges"][0]["n"], 7)
+        self.assertEqual(self.flow.select(30, 0, None, None, None)["edges"][0]["n"], 5)
 
     def test_cache_notices_new_day_files(self):
         self.write(date(2026, 11, 18), {self.e1["id"]: {"2": [10, 0, 0, 0, 0]}})
@@ -341,7 +408,7 @@ class FlowApiTest(unittest.TestCase):
         self.assertEqual((status, data["days"], data["edges"][0]["mean"], data["edges"][0]["loss"]), (200, 1, 10.0, 12))
 
     def test_bad_input_is_rejected(self):
-        for query in ("period=0", "period=x", "day=3", "part=9", "lines=BUS5", "lines=S1;drop", "mode=X"):
+        for query in ("period=0", "period=x", "day=2", "part=9", "lines=BUS5", "lines=S1;drop", "mode=X"):
             self.assertEqual(self.get("/api/flow?" + query)[0], 400, query)
 
 
