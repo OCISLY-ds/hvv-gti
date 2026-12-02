@@ -68,13 +68,13 @@ fieldset { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: var(--mute); }
 .seg { display: flex; border: 1.5px solid var(--line-ui); border-radius: 12px; overflow: hidden; }
 .seg.wrap { flex-wrap: wrap; }
-.seg button { flex: 1 1 0; min-height: 40px; padding: 0 8px; border: 0; border-right: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: 14px; white-space: nowrap; }
+.seg button { flex: 1 1 0; min-height: 40px; padding: 0 12px; border: 0; border-right: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: 14px; white-space: nowrap; }
 .seg button:last-child { border-right: 0; }
 .seg button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); font-weight: 700; }
 .seg.wrap button { flex: 1 1 30%; }
 .row { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
 .row label { flex: none; width: 76px; font-size: 12px; font-weight: 700; color: var(--mute); }
-.row select { flex: 1; min-height: 40px; padding: 0 8px; border: 1.5px solid var(--line-ui); border-radius: 12px; background: var(--surface); }
+.row select { flex: 1; min-height: 40px; padding: 0 12px; border: 1.5px solid var(--line-ui); border-radius: 12px; background: var(--surface); }
 
 #status { margin: 4px 0 0; font-size: 13px; color: var(--mute); }
 #status.err { color: var(--bad); }
