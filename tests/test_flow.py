@@ -330,6 +330,8 @@ class FlowApiTest(unittest.TestCase):
         status, body, _ = self.get("/api/flow/info")
         info = json.loads(body)
         self.assertEqual((status, info["lines"], info["parts"][1]), (200, ["S1"], "Früh"))
+        self.assertEqual(info["partHours"][1], "5–9 Uhr")
+        self.assertEqual(info["partHours"][0], "22–5 Uhr")
         status, body, headers = self.get("/api/flow/shape")
         shape = json.loads(body)
         self.assertEqual((status, shape["features"][0]["properties"]["k"]), (200, "Master:A>Master:B"))

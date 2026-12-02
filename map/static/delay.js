@@ -414,11 +414,17 @@
       return;
     }
     const part = $("f-part");
-    for (const [value, text] of [["", "Alle"], ...info.parts.map((t, i) => [String(i), t])]) {
+    const hours = info.partHours || [];
+    for (const [value, text, range] of [["", "Alle", ""], ...info.parts.map((t, i) => [String(i), t, hours[i] || ""])]) {
       const b = document.createElement("button");
       b.type = "button";
       b.dataset.v = value;
       b.textContent = text;
+      if (range) {
+        const small = document.createElement("small");
+        small.textContent = range;
+        b.append(small);
+      }
       b.setAttribute("aria-pressed", String(value === ""));
       part.append(b);
     }

@@ -40,6 +40,7 @@ MIN_OFFSET_S, MAX_OFFSET_S = 1, 1800  # plausibler Abstand zweier Halte
 # Tageszeiten (Ortsstunde der Abfahrt im Abschnittsanfang) und Tagesarten
 PARTS = ((22, 5, "Nacht"), (5, 9, "Früh"), (9, 15, "Tagsüber"), (15, 19, "Nachmittag"), (19, 22, "Abend"))
 PART_NAMES = [p[2] for p in PARTS]
+PART_HOURS = [f"{p[0]}–{p[1]} Uhr" for p in PARTS]  # Ortszeit der planmaessigen Abfahrt am Anfang des Abschnitts
 DAYTYPES = ("Werktag", "Samstag", "Sonntag/Feiertag")
 
 
@@ -271,7 +272,7 @@ class Flow:
         have = [d for d in self.days()]
         return {
             "days": len(have), "first": have[0].isoformat() if have else None, "last": have[-1].isoformat() if have else None,
-            "parts": PART_NAMES, "daytypes": list(DAYTYPES),
+            "parts": PART_NAMES, "partHours": PART_HOURS, "daytypes": list(DAYTYPES),
             "lines": sorted({e["line"] for e in self.topology.edges.values()}, key=lambda l: (l[0], int(l[1:]) if l[1:].isdigit() else 0, l)),
         }
 
