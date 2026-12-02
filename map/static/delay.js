@@ -12,7 +12,8 @@
     set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* Speicher gesperrt: Einstellung gilt nur fuer diese Sitzung */ } },
   };
 
-  const state = { mode: "", period: "30", day: "", part: "", line: "", scale: "60" };
+  const state = { mode: "", period: "30", day: "", part: "", line: "", scale: "auto" };
+  let scaleNow = 60; // Sekunden fuer volle Farbe: fest gewaehlt oder aus dem Kartenausschnitt berechnet
   let info = null;
   let shape = null; // GeoJSON der Abschnitte
   let result = null; // letzte Antwort von /api/flow
@@ -34,6 +35,14 @@
   }
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
   const normalize = (mean, scale) => clamp(mean / scale, -1, 1);
+  const NICE_SCALES = [10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
+  // Skala fuer den sichtbaren Ausschnitt: das 90. Perzentil der Betraege (einzelne Ausreisser saettigen nur, sie strecken die Skala nicht), auf einen runden Wert aufgerundet
+  function autoScale(means) {
+    const abs = means.map(Math.abs).sort((a, b) => a - b);
+    if (!abs.length) return null;
+    const p90 = abs[Math.min(abs.length - 1, Math.floor(0.9 * abs.length))];
+    return NICE_SCALES.find((n) => n >= p90) || NICE_SCALES[NICE_SCALES.length - 1];
+  }
   function midpoint(coords) {
     const kx = Math.cos((coords[0][1] * Math.PI) / 180);
     const d = (a, b) => Math.hypot((b[0] - a[0]) * kx, b[1] - a[1]);
@@ -121,7 +130,10 @@
       map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
     }
-    map.on("moveend", labelStations);
+    map.on("moveend", () => {
+      labelStations();
+      if (state.scale === "auto") refreshScale(false);
+    });
     map.on("zoomend", labelStations);
   }
 
@@ -137,7 +149,6 @@
   // ---- Auswertung auf die Abschnitte legen ----
   function applyResult() {
     const byKey = new Map(result.edges.map((e) => [e.k, e]));
-    const scale = Number(state.scale);
     features = [];
     for (const f of shape.features) {
       const e = byKey.get(f.properties.k);
@@ -145,10 +156,10 @@
       features.push({
         type: "Feature",
         geometry: f.geometry,
-        properties: { k: e.k, a: e.a, b: e.b, n: e.n, mean: e.mean, se: e.se, gain: e.gain, loss: e.loss, amb: e.amb ? 1 : 0, end: e.end ? 1 : 0, by: JSON.stringify(e.by), ok: e.n >= MIN_N ? 1 : 0, v: normalize(e.mean, scale) },
+        properties: { k: e.k, a: e.a, b: e.b, n: e.n, mean: e.mean, se: e.se, gain: e.gain, loss: e.loss, amb: e.amb ? 1 : 0, end: e.end ? 1 : 0, by: JSON.stringify(e.by), ok: e.n >= MIN_N ? 1 : 0, v: 0 },
       });
     }
-    pushData();
+    refreshScale(true);
     renderRanking();
     renderReasons(result.reasons);
     const total = result.edges.reduce((sum, e) => sum + e.n, 0);
@@ -179,17 +190,19 @@
     const list = $("reason-list"), note = $("reason-note"), source = $("reason-source");
     list.replaceChildren();
     if (!r.delayed) {
-      note.textContent = r.lines.length
-        ? "Für diese Auswahl gibt es keine verspäteten Halte mit Meldungsdaten."
-        : "Für diese Auswahl liegen noch keine Störungsmeldungen vor. Erfasst werden sie für S5 und S7 seit dem 28.10.2026 und für alle anderen S- und U-Bahn-Linien seit dem 3.12.2026.";
-      source.textContent = "";
+      box.hidden = true;
       return;
     }
-    const items = r.items.map(([name, count]) => ({ name, share: count / r.delayed, none: name === "Keine Angabe" }));
-    items.sort((a, b) => (a.none - b.none) || b.share - a.share); // "Keine Angabe" steht immer unten
+    // Nur Gruende mit Zahlen; "Keine Angabe" steht nicht als Zeile, der Anteil steht im Text darunter
+    const none = r.items.find(([name]) => name === "Keine Angabe");
+    const items = r.items.filter(([name, count]) => name !== "Keine Angabe" && count > 0).map(([name, count]) => ({ name, share: count / r.delayed }));
+    items.sort((a, b) => b.share - a.share);
+    if (!items.length) {
+      box.hidden = true;
+      return;
+    }
     for (const it of items) {
       const li = document.createElement("li");
-      li.className = (it.none ? "none " : "") + (it.share === 0 ? "zero" : "");
       const top = document.createElement("div");
       top.className = "top";
       const nm = document.createElement("span");
@@ -212,7 +225,7 @@
     const groups = new Map(); // Linien nach Beginn der Erfassung gruppieren: "S5, S7 (seit 28.10.), S1, U1 (seit 3.12.)"
     for (const l of r.lines) groups.set(r.since[l], [...(groups.get(r.since[l]) || []), l]);
     const covered = [...groups].sort().map(([d, ls]) => `${ls.join(", ")} (seit ${Number(d.slice(8))}.${Number(d.slice(5, 7))}.)`).join("; ");
-    note.textContent = `${nf.format(r.delayed)} verspätete Halte ausgewertet. Einbezogene Linien: ${covered}.`;
+    note.textContent = `${nf.format(r.delayed)} verspätete Halte ausgewertet. Einbezogene Linien: ${covered}.` + (none ? ` Bei ${fmtPercent(none[1] / r.delayed)} der verspäteten Halte war kein Grund bekannt.` : "");
     source.textContent = `Quelle: HVV Geofox (Störungsmeldungen), eigene Messungen und Berechnungen. Stand: ${fmtDay(r.asof)}.`;
   }
 
@@ -415,16 +428,24 @@
     select.value = state.line;
   }
 
-  function setScale() {
-    const s = Number(state.scale);
-    $("t-lo").textContent = MINUS + s + " s";
-    $("t-hi").textContent = "+" + s + " s";
+  // Sichtbare Abschnitte (mindestens ein Punkt im Kartenausschnitt, genug Fahrten)
+  function visibleMeans() {
+    if (!map) return [];
+    const b = map.getBounds();
+    return features.filter((f) => f.properties.ok && f.geometry.coordinates.some((c) => b.contains(c))).map((f) => f.properties.mean);
   }
 
-  function recolor() { // Skalenwechsel: nur die Werte neu normieren, keine neue Abfrage
-    if (!result) return;
-    const scale = Number(state.scale);
-    for (const f of features) f.properties.v = normalize(f.properties.mean, scale);
+  // Skala setzen (fest oder aus dem Ausschnitt), Werte neu normieren, Legende nachziehen; `force`: auch ohne Aenderung neu zeichnen
+  function refreshScale(force) {
+    let next = Number(state.scale);
+    if (state.scale === "auto") next = autoScale(visibleMeans()) || scaleNow;
+    const changed = next !== scaleNow;
+    scaleNow = next;
+    $("t-lo").textContent = MINUS + scaleNow + " s";
+    $("t-hi").textContent = "+" + scaleNow + " s";
+    $("scale-hint").textContent = state.scale === "auto" ? "Die Skala passt sich dem sichtbaren Kartenausschnitt an." : "";
+    if (!changed && !force) return;
+    for (const f of features) f.properties.v = normalize(f.properties.mean, scaleNow);
     pushData();
   }
 
@@ -457,8 +478,8 @@
     bindSegment("f-day", "day");
     bindSegment("f-part", "part");
     $("f-line").addEventListener("change", (e) => { state.line = e.target.value; schedule(); });
-    $("f-scale").addEventListener("change", (e) => { state.scale = e.target.value; setScale(); recolor(); });
-    setScale();
+    $("f-scale").addEventListener("change", (e) => { state.scale = e.target.value; refreshScale(true); });
+    refreshScale(true);
     createMap();
     try {
       const r = await fetch("/api/flow/info");
@@ -488,5 +509,5 @@
   }
 
   window.addEventListener("DOMContentLoaded", init);
-  window.__delay = { fmtSec, normalize, midpoint, fmtPercent }; // fuer Tests
+  window.__delay = { fmtSec, normalize, midpoint, fmtPercent, autoScale }; // fuer Tests
 })();

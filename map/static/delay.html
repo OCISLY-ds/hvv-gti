@@ -31,6 +31,7 @@
       <div class="bar" id="bar" aria-hidden="true"></div>
       <div class="ticks"><span id="t-lo">−60 s</span><span>0</span><span id="t-hi">+60 s</span></div>
       <div class="cap"><span>aufgeholt</span><span>verloren</span></div>
+      <p id="scale-hint" class="hint"></p>
     </div>
 
     <form id="filters" onsubmit="return false">
@@ -70,8 +71,9 @@
       <div class="row">
         <label for="f-scale">Farbskala</label>
         <select id="f-scale">
+          <option value="auto" selected>Automatisch (Ausschnitt)</option>
           <option value="30">±30 s je Abschnitt</option>
-          <option value="60" selected>±60 s je Abschnitt</option>
+          <option value="60">±60 s je Abschnitt</option>
           <option value="120">±120 s je Abschnitt</option>
         </select>
       </div>

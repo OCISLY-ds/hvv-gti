@@ -10,7 +10,7 @@ const vm = require("node:vm");
 const src = fs.readFileSync(path.join(__dirname, "../../map/static/delay.js"), "utf8");
 const sandbox = { window: { addEventListener() {} }, localStorage: { getItem() { return null; }, setItem() {} } };
 vm.runInNewContext(src, sandbox);
-const { fmtSec, normalize, midpoint, fmtPercent } = sandbox.window.__delay;
+const { fmtSec, normalize, midpoint, fmtPercent, autoScale } = sandbox.window.__delay;
 
 test("Sekunden mit Vorzeichen und echtem Minuszeichen", () => {
   assert.equal(fmtSec(31.4), "+31 s");
@@ -42,4 +42,13 @@ test("Prozentangaben wie in der Vorlage: unter 10 eine Nachkommastelle", () => {
   assert.equal(fmtPercent(0), "0 %");
   assert.equal(fmtPercent(0.0001), "<0,1 %");
   assert.equal(fmtPercent(0.996), "100 %");
+});
+
+test("Automatische Skala: 90. Perzentil, auf runden Wert aufgerundet, Ausreisser strecken sie nicht", () => {
+  assert.equal(autoScale([]), null);
+  assert.equal(autoScale([3, -4, 5, -2]), 10); // Mindestskala
+  assert.equal(autoScale([-84, 20, 10, 5, 12, -8, 15, 9, 7, 11]), 90); // 10 Werte: der Ausreisser ist das 90. Perzentil
+  const many = Array.from({ length: 100 }, (_, i) => (i < 95 ? (i % 20) - 10 : 200));
+  assert.equal(autoScale(many), 10); // wenige Ausreisser (5 %) setzen die Skala nicht
+  assert.equal(autoScale([500, 400, 300]), 240); // Obergrenze
 });
