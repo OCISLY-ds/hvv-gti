@@ -68,6 +68,28 @@ services:
         max-size: "5m"
         max-file: "3"
 
+  # Verspaetungskarte (delay.html im Routenplaner): rechnet alle 30 min aus den Messdaten Tagesdateien nach data/flow (Zeitgewinn/-verlust je
+  # Streckenabschnitt, siehe hvv_gti/flow.py); hvv-map liest sie nur. Lernt stuendlich neue Abschnitte per getVehicleMap dazu (1 Aufruf).
+  hvv-flow:
+    build:
+      context: .
+      network: host
+    image: hvv-gti:latest
+    container_name: hvv-flow
+    restart: unless-stopped
+    network_mode: host
+    user: "1000:1000"
+    env_file: .env
+    command: ["flow"]
+    volumes:
+      - ./data:/app/data
+    mem_limit: 160m
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+
   # HTTPS fuer den Routenplaner: https://hvv-api.duckdns.org:12140 (Fritzbox leitet 12140/12141 auf den Pi). Zertifikat von Let's Encrypt
   # per DNS-01 ueber DuckDNS (DUCKDNS_TOKEN in .env), siehe deploy/traefik/. Veroeffentlicht wird nur der Routenplaner (127.0.0.1:8090).
   hvv-proxy:
