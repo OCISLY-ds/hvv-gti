@@ -206,7 +206,7 @@ class InfluxReader:
         flux = (
             f'from(bucket: {flux_str(self.bucket)}) |> range(start: {int(lo)}, stop: {int(hi)}) '
             '|> filter(fn: (r) => r._measurement == "hvv_announcement" and r._field == "version") '
-            '|> keep(columns: ["_time", "line", "reason", "planned"])'
+            '|> keep(columns: ["_time", "_value", "line", "reason", "planned"])'
         )
         out = []
         for row in self.query(flux):

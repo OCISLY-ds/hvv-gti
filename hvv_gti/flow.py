@@ -277,11 +277,13 @@ def reasons_day(rows, announcements, lo: float, hi: float, day: date) -> dict[st
     """Verspaetete Halte (>= DELAYED_S) je Linie und Tageszeit samt Gruenden: Linie -> Tageszeit -> [verspaetet, n je Kategorie].
 
     Ein Halt bekommt jeden Grund der Meldungen, die fuer seine Linie rund um die tatsaechliche Zeit aktiv waren, sonst "Keine Angabe".
-    Das ist eine zeitliche Zuordnung, kein Nachweis der Ursache. Linien ohne Erfassung an diesem Tag fehlen im Ergebnis."""
+    Nur ungeplante Meldungen zaehlen. Das ist eine zeitliche Zuordnung, kein Nachweis der Ursache. Linien ohne Erfassung an diesem Tag fehlen im Ergebnis."""
     import bisect
 
     active: dict[tuple[str, int], list[float]] = defaultdict(list)
     for t, line, reason, planned in announcements:
+        if planned:  # geplante Meldungen (Bauarbeiten, Aufzuege, Hinweise) laufen oft wochenlang und erklaeren keine einzelne Verspaetung
+            continue
         cat = category_of(reason, planned)
         if cat is not None:
             active[(line, cat)].append(t)

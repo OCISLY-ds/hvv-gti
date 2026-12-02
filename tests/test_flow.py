@@ -170,7 +170,8 @@ class ReasonsTest(unittest.TestCase):
 
     def test_counts_only_delayed_stops_and_assigns_every_active_reason(self):
         lo, hi = flow.day_bounds(self.day)
-        ann = [(ts(self.day, 8, 0), "S1", "ROADWORKS", True), (ts(self.day, 8, 2), "S1", "POLICE_REQUEST", False), (ts(self.day, 8, 0), "S3", "STAFF_ABSENCE", False)]
+        ann = [(ts(self.day, 8, 0), "S1", "ROADWORKS", False), (ts(self.day, 8, 2), "S1", "POLICE_REQUEST", False), (ts(self.day, 8, 0), "S3", "STAFF_ABSENCE", False),
+               (ts(self.day, 12, 0), "S1", "ROADWORKS", True)]  # geplante Meldungen zaehlen nicht
         rows = self.rows((8, 0, "S1", 300), (8, 0, "S1", 120), (8, 0, "S3", 300), (12, 0, "S1", 900))  # 2. Halt nur 2 min spaet
         out = flow.reasons_day(rows, ann, lo, hi, self.day)
         cell = out["S1"][2]  # 8 Uhr = Frueh? Tageszeit 1; 12 Uhr = Tagsueber 2
@@ -192,6 +193,19 @@ class ReasonsTest(unittest.TestCase):
         late = flow.reasons_day(self.rows((7, 0, "S1", 300)), ann, lo, hi, self.day)
         self.assertEqual(early["S1"][1][1 + 1], 1)
         self.assertEqual(late["S1"][1][1 + flow.NONE], 1)
+
+
+class InfluxReaderRowsTest(unittest.TestCase):
+    def test_queries_keep_the_value_column_so_the_csv_header_is_recognised(self):
+        """InfluxReader.query erkennt die Kopfzeile an `_value`; ohne diese Spalte kaemen keine Zeilen zurueck (Fehler vom 02.12.2026)."""
+        from hvv_gti.planner import InfluxReader
+
+        seen = []
+        reader = InfluxReader("http://x", "org", "hvv", "t")
+        reader.query = lambda flux: seen.append(flux) or [{"_time": "2026-12-01T08:00:00Z", "line": "S5", "reason": "POLICE_REQUEST", "planned": "false", "direction": "D", "station": "A", "kind": "departure", "_value": "300"}]
+        self.assertEqual(reader.announcement_rows(0, 3600), [(1796112000.0, "S5", "POLICE_REQUEST", False)])
+        self.assertEqual(reader.stop_rows(0, 3600)[0][5], 300.0)
+        self.assertTrue(all('"_value"' in flux for flux in seen))
 
 
 class FlowSelectTest(unittest.TestCase):
