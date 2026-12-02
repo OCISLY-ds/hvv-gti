@@ -80,6 +80,14 @@ def daytype_of(day: date) -> int:
 
 # ---------------------------------------------------------------- Topologie
 
+def group_key(e: dict) -> str:
+    """Gleisabschnitt, auf dem Linien zusammengefasst und gezeichnet werden: Haltestellenpaar (verschiedene Linien/Bahnsteiggleise zwischen
+    denselben Haltestellen teilen sich eine Zeichnung), ohne Stationsschluessel das Haltepunktpaar."""
+    if e.get("ska") and e.get("skb"):
+        return f"{e['ska']}>{e['skb']}"
+    return e.get("tk") or f"{e['a']}>{e['b']}"
+
+
 def edge_id(line: str, direction: str, a: str, b: str, last: bool) -> str:
     return hashlib.sha1(f"{line}|{direction}|{a}|{b}|{int(last)}".encode()).hexdigest()[:10]
 
@@ -270,12 +278,18 @@ class Flow:
     def select(self, period: int, daytype: int | None, part: int | None, lines: set[str] | None, modes: set[str] | None) -> dict:
         """Abschnitte (Gleisabschnitt -> Werte) der letzten `period` Tage; `None` = alle Tagesarten bzw. Tageszeiten."""
         self.topology.refresh()
-        key = (period, daytype, part, frozenset(lines or ()), frozenset(modes or ()), self.topology.signature())
+        have = self.days()
+        stamp = []
+        for day in have[-2:]:  # neue oder neu gerechnete Tage (heute, gestern) machen den Zwischenspeicher ungueltig
+            try:
+                stamp.append((self.dir / f"{day.isoformat()}.json").stat().st_mtime_ns)
+            except OSError:
+                stamp.append(0)
+        key = (period, daytype, part, frozenset(lines or ()), frozenset(modes or ()), self.topology.signature(), len(have), tuple(stamp))
         with self._lock:
             hit = self._cache.get(key)
             if hit and time.monotonic() - hit[0] < self.CACHE_S:
                 return hit[1]
-        have = self.days()
         newest = have[-1] if have else None
         wanted = [d for d in have if newest and (newest - d).days < period and (daytype is None or daytype_of(d) == daytype)]
         edges = self.topology.edges
@@ -301,7 +315,7 @@ class Flow:
             if not s[0]:
                 continue
             e = edges[eid]
-            gkey = e.get("tk") or f"{e.get('ska')}>{e.get('skb')}"
+            gkey = group_key(e)
             g = groups.setdefault(gkey, {"k": gkey, "a": e["a"], "b": e["b"], "dep": [0] * 5, "arr": [0] * 5, "by": {"dep": [], "arr": []}, "amb": {"dep": False, "arr": False}})
             side = "arr" if e["last"] else "dep"
             for i in range(5):
@@ -331,14 +345,18 @@ class Flow:
         """GeoJSON der Abschnitte (Gleisgeometrie des Servers, sonst gerade von Halt zu Halt), Schluessel `k` wie in `select`."""
         from .geometry import _rdp
 
-        features, seen = [], set()
+        # je Gruppe die erste Kante mit bekannter Gleisgeometrie, sonst eine gerade Linie von Halt zu Halt
+        chosen: dict[str, tuple[dict, list]] = {}
         for e in sorted(self.topology.edges.values(), key=lambda e: e["id"]):
-            gkey = e.get("tk") or f"{e.get('ska')}>{e.get('skb')}"
-            if gkey in seen:
-                continue
-            seen.add(gkey)
+            gkey = group_key(e)
             pts = (tracks.get(e.get("tk") or "") or {}).get("p") or []
             coords = [(pts[i], pts[i + 1]) for i in range(0, len(pts) - 1, 2)]
+            if len(coords) >= 2 and (gkey not in chosen or len(chosen[gkey][1]) < 2):
+                chosen[gkey] = (e, coords)
+            elif gkey not in chosen:
+                chosen[gkey] = (e, [])
+        features = []
+        for gkey, (e, coords) in chosen.items():
             if len(coords) < 2:
                 a, b = stations.get(e.get("ska") or ""), stations.get(e.get("skb") or "")
                 if not a or not b:
@@ -356,6 +374,7 @@ class FlowJob:
 
     BACKFILL_DAYS = 90
     TOPOLOGY_EVERY_S = 3600
+    STALE_PER_PASS = 4
 
     def __init__(self, reader, topology: Topology, directory: Path, client=None, now=time.time):
         self.reader, self.topology, self.dir, self.client, self.now = reader, topology, Path(directory), client, now
@@ -392,10 +411,12 @@ class FlowJob:
             self.topology.save()
         log.info("Abschnitte: %d bekannt, %d neu oder erweitert", self.topology.signature(), changed)
 
-    def todo(self) -> list[date]:
-        """Tage, die (neu) zu rechnen sind: heute, gestern, fehlende und mit veraltetem Abschnittsstand, neueste zuerst."""
+    def todo(self) -> tuple[list[date], list[date]]:
+        """(zu rechnen, veraltet): fehlende Tage, heute, gestern und nicht abgeschlossene; getrennt davon Tage, die mit weniger Abschnitten
+        gerechnet wurden als jetzt bekannt sind (neueste zuerst). Veraltete Tage werden nur nach und nach nachgeholt (`STALE_PER_PASS`),
+        solange die Abschnitte noch dazulernen, sonst wuerde jede neue Spaetlinie alle Tage neu rechnen lassen."""
         today = datetime.fromtimestamp(self.now(), TZ).date()
-        out = []
+        must, stale = [], []
         for back in range(self.BACKFILL_DAYS):
             day = today - timedelta(days=back)
             try:
@@ -404,17 +425,20 @@ class FlowJob:
                 meta = None
             if meta is None:
                 if back < 60:  # sehr alte Tage ohne Daten nicht dauernd neu abfragen: eine leere Datei merkt sich das
-                    out.append(day)
-            elif back <= 1 or not meta.get("final") or meta.get("topo", 0) < self.topology.signature():
-                out.append(day)
-        return out
+                    must.append(day)
+            elif back <= 1 or not meta.get("final"):
+                must.append(day)
+            elif meta.get("topo", 0) < self.topology.signature() and meta.get("rows"):
+                stale.append(day)
+        return must, stale
 
     def run_once(self, sleep=time.sleep, pause: float = 1.0, budget: int | None = None) -> int:
         self.learn_topology()
         done = 0
-        todo = self.todo()
+        must, stale = self.todo()
+        todo = must + stale[: self.STALE_PER_PASS]
         if len(todo) > 3:
-            log.info("%d Tage zu rechnen", len(todo))
+            log.info("%d Tage zu rechnen (%d weitere mit altem Abschnittsstand folgen)", len(todo), max(0, len(stale) - self.STALE_PER_PASS))
         for day in todo:
             if budget is not None and done >= budget:
                 break

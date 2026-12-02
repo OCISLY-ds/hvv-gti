@@ -169,7 +169,7 @@ class FlowSelectTest(unittest.TestCase):
         self.write(date(2026, 11, 18), {self.e1["id"]: {"2": [20, 0, 20 * 3600, 10, 10]}, self.e2["id"]: {"2": [20, 600, 20 * 900, 0, 0]}})
         out = self.flow.select(30, None, None, None, None)
         self.assertEqual(out["days"], 1)
-        (g,) = [e for e in out["edges"] if e["k"] == "t1"]
+        (g,) = [e for e in out["edges"] if e["k"] == "Master:A>Master:B"]
         self.assertEqual((g["n"], g["mean"]), (40, 15.0))
         self.assertEqual((g["gain"], g["loss"]), (25, 25))
         self.assertEqual([x[0] for x in g["by"]], ["S1", "S3"])
@@ -188,15 +188,30 @@ class FlowSelectTest(unittest.TestCase):
         self.assertEqual(ok()["days"], 2)
 
     def test_departure_values_win_over_arrival_values_on_one_track(self):
-        dep = edge("B", "C", line="S3", direction="Y", tk="t2")
+        dep = edge("B", "C", line="S3", direction="Y", tk="t3")  # anderes Bahnsteiggleis, dasselbe Haltestellenpaar
         self.topo.edges[dep["id"]] = dep
         self.write(date(2026, 11, 18), {self.end["id"]: {"2": [10, 600, 36000, 0, 10]}, dep["id"]: {"2": [10, -100, 1000, 0, 0]}})
-        (g,) = [e for e in self.flow.select(30, None, None, None, None)["edges"] if e["k"] == "t2"]
+        (g,) = [e for e in self.flow.select(30, None, None, None, None)["edges"] if e["k"] == "Master:B>Master:C"]
         self.assertEqual((g["mean"], g["end"]), (-10.0, False))
         self.write(date(2026, 11, 18), {self.end["id"]: {"2": [10, 600, 36000, 0, 10]}})
         self.flow._cache.clear()
-        (g,) = [e for e in self.flow.select(30, None, None, None, None)["edges"] if e["k"] == "t2"]
+        (g,) = [e for e in self.flow.select(30, None, None, None, None)["edges"] if e["k"] == "Master:B>Master:C"]
         self.assertEqual((g["mean"], g["end"]), (60.0, True))
+
+    def test_cache_notices_new_day_files(self):
+        self.write(date(2026, 11, 18), {self.e1["id"]: {"2": [10, 0, 0, 0, 0]}})
+        self.assertEqual(self.flow.select(30, None, None, None, None)["days"], 1)
+        self.write(date(2026, 11, 19), {self.e1["id"]: {"2": [10, 600, 36000, 0, 10]}})  # heute neu gerechnet
+        out = self.flow.select(30, None, None, None, None)
+        self.assertEqual((out["days"], out["edges"][0]["n"]), (2, 20))
+
+    def test_shape_takes_geometry_from_any_edge_of_the_station_pair(self):
+        other = edge("A", "B", line="U1", direction="Q", tk="t9")  # gleiches Haltestellenpaar, nur dieser Gleisabschnitt ist bekannt
+        self.topo.edges[other["id"]] = other
+        tracks = {"t9": {"p": [10.0, 53.5, 10.05, 53.55, 10.1, 53.6]}}
+        by = {f["properties"]["k"]: f for f in self.flow.shapes(tracks, {})["features"]}
+        self.assertEqual(len(by["Master:A>Master:B"]["geometry"]["coordinates"]), 2)  # Gerade bleibt Gerade nach der Vereinfachung
+        self.assertEqual(by["Master:A>Master:B"]["geometry"]["coordinates"][-1], [10.1, 53.6])
 
     def test_empty_days_are_not_counted(self):
         self.write(date(2026, 11, 18), {}, rows=0)
@@ -207,10 +222,10 @@ class FlowSelectTest(unittest.TestCase):
         stations = {"Master:B": {"x": 10.0, "y": 53.5}, "Master:C": {"x": 10.1, "y": 53.6}}
         shapes = self.flow.shapes(tracks, stations)
         by = {f["properties"]["k"]: f for f in shapes["features"]}
-        self.assertEqual(set(by), {"t1", "t2"})  # S1 und S3 teilen sich den Gleisabschnitt t1
-        self.assertEqual(by["t1"]["geometry"]["coordinates"][0], [10.0, 53.5])
-        self.assertEqual(by["t2"]["geometry"]["coordinates"], [[10.0, 53.5], [10.1, 53.6]])
-        self.assertEqual(by["t1"]["properties"]["a"], "A")
+        self.assertEqual(set(by), {"Master:A>Master:B", "Master:B>Master:C"})  # S1 und S3 teilen sich den Abschnitt A -> B
+        self.assertEqual(by["Master:A>Master:B"]["geometry"]["coordinates"][0], [10.0, 53.5])
+        self.assertEqual(by["Master:B>Master:C"]["geometry"]["coordinates"], [[10.0, 53.5], [10.1, 53.6]])
+        self.assertEqual(by["Master:A>Master:B"]["properties"]["a"], "A")
 
 
 class FlowJobTest(unittest.TestCase):
@@ -249,14 +264,31 @@ class FlowJobTest(unittest.TestCase):
         self.job.run_once(sleep=lambda s: None, pause=0)
         self.assertEqual(len(self.reader.calls) - first, 2)  # heute und gestern
 
-    def test_new_edges_make_stale_days_recompute(self):
+    def test_new_edges_make_stale_days_recompute_a_few_at_a_time(self):
         self.job.BACKFILL_DAYS = 4
         self.job.run_once(sleep=lambda s: None, pause=0)
         before = len(self.reader.calls)
         extra = edge("X", "Y")
         self.topo.edges[extra["id"]] = extra
+        # nur der 18. hat Messzeilen und ist abgeschlossen: er ist der einzige veraltete Tag; dazu heute und gestern
+        self.assertEqual(self.job.todo()[1], [self.day])
         self.job.run_once(sleep=lambda s: None, pause=0)
-        self.assertEqual(len(self.reader.calls) - before, 4)
+        self.assertEqual(len(self.reader.calls) - before, 3)
+        self.job.run_once(sleep=lambda s: None, pause=0)
+        self.assertEqual(len(self.reader.calls) - before, 3 + 2)  # jetzt nur noch heute und gestern
+
+    def test_stale_days_per_pass_are_capped(self):
+        self.job.BACKFILL_DAYS = 8
+        self.reader.stop_rows = lambda lo, hi: [(lo + 3600, "S1", "Z", "A", "departure", 0)]  # jeder Tag hat Zeilen
+        self.job.run_once(sleep=lambda s: None, pause=0)
+        extra = edge("X", "Y")
+        self.topo.edges[extra["id"]] = extra
+        self.assertEqual(len(self.job.todo()[1]), 6)
+        self.job.STALE_PER_PASS = 3
+        calls = []
+        self.reader.stop_rows = lambda lo, hi: calls.append(lo) or [(lo + 3600, "S1", "Z", "A", "departure", 0)]
+        self.job.run_once(sleep=lambda s: None, pause=0)
+        self.assertEqual(len(calls), 2 + 3)
 
     def test_budget_limits_a_pass(self):
         self.job.BACKFILL_DAYS = 10
@@ -300,7 +332,7 @@ class FlowApiTest(unittest.TestCase):
         self.assertEqual((status, info["lines"], info["parts"][1]), (200, ["S1"], "Früh"))
         status, body, headers = self.get("/api/flow/shape")
         shape = json.loads(body)
-        self.assertEqual((status, shape["features"][0]["properties"]["k"]), (200, "t1"))
+        self.assertEqual((status, shape["features"][0]["properties"]["k"]), (200, "Master:A>Master:B"))
         self.assertEqual(self.get("/api/flow/shape", {"If-None-Match": headers["ETag"]})[0], 304)
         status, body, _ = self.get("/api/flow?period=30&day=0&part=2&lines=S1")
         data = json.loads(body)
