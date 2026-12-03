@@ -83,41 +83,45 @@ def percentile(values: list[float], p: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (pos - low)
 
 
-def line_chart(line: str, per_day: dict[date, dict[int, list[float]]], pooled: dict[int, list[float]], window: int, target: Path) -> bool:
-    good = sorted(b for b, v in pooled.items() if len(v) >= MIN_POOLED)
-    if not good:
-        return False
-    lo = good[0] // 60 * 60  # auf volle Stunde, damit die Achse sauber beginnt
-    hi = -(-(good[-1] + window) // 60) * 60
-    xs = list(range(lo, hi, window))
-    hours = [b / 60 for b in xs]
+def build_series(per_day: dict[date, dict[int, list[float]]], pooled: dict[int, list[float]], window: int, first: float, last: float) -> dict:
+    """Alle Kurven einer Linie als Listen ueber die Fenster von `first` bis `last` (Minuten seit Montag 00:00); NaN = zu wenige Werte."""
     nan = float("nan")
+    xs = list(range(int(first) // window * window, int(last) // window * window + window, window))
+    return {
+        "xs": xs,
+        "days": {d: [sum(b[x]) / len(b[x]) if len(b.get(x, ())) >= MIN_DAY else nan for x in xs] for d, b in sorted(per_day.items())},
+        "p90": [percentile(pooled[x], 0.9) if len(pooled.get(x, ())) >= MIN_POOLED else nan for x in xs],
+        "mean": [sum(pooled[x]) / len(pooled[x]) if len(pooled.get(x, ())) >= MIN_POOLED else nan for x in xs],
+    }
 
+
+def peak(series: dict) -> float:
+    values = [v for curve in (*series["days"].values(), series["p90"], series["mean"]) for v in curve if v == v]
+    return max(values, default=0.0)
+
+
+def draw_chart(line: str, series: dict, first: float, last: float, window: int, total: int, ymax: float, target: Path) -> None:
+    centers = [(x + window / 2) / 60 for x in series["xs"]]  # ein Fenster steht an seiner Mitte
     fig, ax = plt.subplots(figsize=(13, 6))
-    for monday, bins in sorted(per_day.items()):
-        ax.plot(hours, [sum(bins[b]) / len(bins[b]) if len(bins.get(b, ())) >= MIN_DAY else nan for b in xs], color="0.75", linewidth=0.9,
-                label=f"Montag {monday:%d.%m.%Y}")
-    ax.plot(hours, [percentile(pooled[b], 0.9) if len(pooled.get(b, ())) >= MIN_POOLED else nan for b in xs], color="tab:red", linestyle="--",
-            linewidth=1.6, label="90. Perzentil (alle Montage)")
-    ax.plot(hours, [sum(pooled[b]) / len(pooled[b]) if len(pooled.get(b, ())) >= MIN_POOLED else nan for b in xs], color="tab:blue", linewidth=2.4,
-            label="Mittelwert (alle Montage)")
-    ax.set_xlim(good[0] / 60, (good[-1] + window) / 60)  # Achse endet mit der letzten Fahrt, nicht auf der vollen Stunde
-    ticks = range(-(-good[0] // 60), (good[-1] + window) // 60 + 1)
+    for monday, curve in series["days"].items():
+        ax.plot(centers, curve, color="0.75", linewidth=0.9, label=f"Montag {monday:%d.%m.%Y}")
+    ax.plot(centers, series["p90"], color="tab:red", linestyle="--", linewidth=1.6, label="90. Perzentil (alle Montage)")
+    ax.plot(centers, series["mean"], color="tab:blue", linewidth=2.4, label="Mittelwert (alle Montage)")
+    ax.set_xlim(first / 60, last / 60)  # erster bis letzter beobachteter Halt
+    ticks = range(-(-int(first) // 60), int(last) // 60 + 1)
     ax.set_xticks(list(ticks))
     ax.set_xticklabels([f"{h % 24:02d}:00" for h in ticks], rotation=45)
-    ax.set_xlabel("Uhrzeit (Betriebsbeginn bis Betriebsende, Montag bis Dienstag früh)")
+    ax.set_xlabel("Uhrzeit (erster bis letzter Halt, Montag bis Dienstag früh)")
     ax.set_ylabel("Verspätung in Minuten")
-    ax.set_ylim(bottom=0)
+    ax.set_ylim(0, ymax)  # bei allen Linien gleich
     ax.grid(alpha=0.3)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=4, frameon=False)
-    days = sorted(per_day)
-    total = sum(len(v) for v in pooled.values())
+    days = list(series["days"])
     ax.set_title(f"{line}: Verspätung an einem klassischen Montag ({len(days)} Montage, {days[0]:%d.%m.%Y} bis {days[-1]:%d.%m.%Y}, "
                  f"Fenster {window} min, {total} Messwerte)")
     fig.tight_layout()
     fig.savefig(target, dpi=150)
     plt.close(fig)
-    return True
 
 
 def main(target_dir: str, window: int) -> None:
@@ -130,9 +134,10 @@ def main(target_dir: str, window: int) -> None:
             mondays.append(day)
         day += timedelta(days=1)
 
-    # Linie -> Montag -> Fenster -> Werte, und Linie -> Fenster -> Werte ueber alle Montage
+    # Linie -> Montag -> Fenster -> Werte, Linie -> Fenster -> Werte ueber alle Montage, Linie -> (erster, letzter Halt)
     per_line_day: dict[str, dict[date, dict[int, list[float]]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     per_line_pooled: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    span: dict[str, list[float]] = {}
     for monday in mondays:
         rows = operating_day(env, monday)
         print(monday, len(rows), "Messwerte", file=sys.stderr)
@@ -140,16 +145,28 @@ def main(target_dir: str, window: int) -> None:
             b = int(minute) // window * window
             per_line_day[line][monday][b].append(delay)
             per_line_pooled[line][b].append(delay)
+            low_high = span.setdefault(line, [minute, minute])
+            low_high[0], low_high[1] = min(low_high[0], minute), max(low_high[1], minute)
 
-    out = Path(target_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    lines = []
     for line in sorted(per_line_pooled):
         if len(per_line_day[line]) < MIN_MONDAYS:
             print(f"uebersprungen: {line} (nur {len(per_line_day[line])} Montag(e) mit Daten)", file=sys.stderr)
-            continue
-        path = out / f"{line}.png"
-        if line_chart(line, per_line_day[line], per_line_pooled[line], window, path):
-            print("gespeichert:", path, sum(len(v) for v in per_line_pooled[line].values()), "Messwerte", file=sys.stderr)
+        else:
+            lines.append(line)
+
+    built = {line: build_series(per_line_day[line], per_line_pooled[line], window, *span[line]) for line in lines}
+    ymax = float(int(max(peak(s) for s in built.values())) + 1)  # gemeinsame Y-Achse: hoechster Wert aller Linien, aufgerundet
+    print(f"gemeinsame Y-Achse: 0 bis {ymax:g} min", file=sys.stderr)
+
+    out = Path(target_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for line in lines:
+        first, last = span[line]
+        total = sum(len(v) for v in per_line_pooled[line].values())
+        draw_chart(line, built[line], first, last, window, total, ymax, out / f"{line}.png")
+        print(f"gespeichert: {out / f'{line}.png'}  erster Halt {int(first) // 60 % 24:02d}:{int(first) % 60:02d}, "
+              f"letzter Halt {int(last) // 60 % 24:02d}:{int(last) % 60:02d}, {total} Messwerte", file=sys.stderr)
 
 
 if __name__ == "__main__":
