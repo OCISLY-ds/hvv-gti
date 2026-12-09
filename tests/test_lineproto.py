@@ -1,7 +1,7 @@
 import unittest
 
-from hvv_gti.influx import line_protocol
-from hvv_gti.lineproto import LineError, parse_line
+from hvv_gti.sammler.influx import line_protocol
+from hvv_gti.gemeinsam.lineproto import LineError, parse_line
 
 
 class RoundTripTests(unittest.TestCase):

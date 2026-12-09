@@ -1,8 +1,8 @@
 import math
 import unittest
 
-from hvv_gti import stationmap
-from hvv_gti.stationmap import Station, offset_ring, tag_levels
+from hvv_gti.planer import stationmap
+from hvv_gti.planer.stationmap import Station, offset_ring, tag_levels
 
 LON0, LAT0 = 10.0, 53.55
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110574

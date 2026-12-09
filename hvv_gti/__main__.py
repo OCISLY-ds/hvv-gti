@@ -7,11 +7,11 @@ import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from . import collector
-from .client import TZ, GtiClient, GtiError
-from .config import Config, ConfigError, load_dotenv
-from .influx import InfluxWriter
-from .spool import MultiWriter
+from .sammler import collector
+from .gemeinsam.client import TZ, GtiClient, GtiError
+from .gemeinsam.config import Config, ConfigError, load_dotenv
+from .sammler.influx import InfluxWriter
+from .sammler.spool import MultiWriter
 
 HAMBURG_BBOX = "9.70,53.35,10.35,53.75"
 
@@ -69,7 +69,7 @@ def cmd_collect(cfg: Config, args: argparse.Namespace) -> int:
             cfg.require_influx()
             sinks.append(InfluxWriter(cfg.influx_url, cfg.influx_org, cfg.influx_bucket, cfg.influx_token))
         if "spool" in cfg.sinks:
-            from .spool import SpoolWriter
+            from .sammler.spool import SpoolWriter
 
             sinks.append(SpoolWriter(cfg.spool_dir))
         writer = sinks[0] if len(sinks) == 1 else MultiWriter(sinks)
@@ -87,8 +87,8 @@ def _stop_on_signal() -> threading.Event:
 
 
 def cmd_ship(cfg: Config, args: argparse.Namespace) -> int:
-    from .github import Releases
-    from .spool import Shipper, SpoolWriter
+    from .gemeinsam.github import Releases
+    from .sammler.spool import Shipper, SpoolWriter
 
     cfg.require_github()
     shipper = Shipper(SpoolWriter(cfg.spool_dir), Releases(cfg.github_repo, cfg.github_token), cfg.ship_retention_days)
@@ -102,8 +102,8 @@ def cmd_ship(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_export_history(cfg: Config, args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from .github import Releases
-    from .migrate import InfluxExport, export_history
+    from .gemeinsam.github import Releases
+    from .gemeinsam.migrate import InfluxExport, export_history
 
     cfg.require_influx()
     token = cfg.influx_read_token or cfg.influx_token
@@ -123,8 +123,8 @@ def cmd_push_assets(cfg: Config, args: argparse.Namespace) -> int:
     import tempfile
     from pathlib import Path
 
-    from .github import Releases
-    from .migrate import pack_assets
+    from .gemeinsam.github import Releases
+    from .gemeinsam.migrate import pack_assets
 
     cfg.require_github()
     github = Releases(cfg.github_repo, cfg.github_token)
@@ -142,8 +142,8 @@ def cmd_pull_assets(cfg: Config, args: argparse.Namespace) -> int:
     import tempfile
     from pathlib import Path
 
-    from .github import Releases
-    from .migrate import unpack_assets
+    from .gemeinsam.github import Releases
+    from .gemeinsam.migrate import unpack_assets
 
     cfg.require_github()
     github = Releases(cfg.github_repo, cfg.github_token)
@@ -168,7 +168,7 @@ def _connect(cfg: Config):
 
 
 def cmd_db_init(cfg: Config, args: argparse.Namespace) -> int:
-    from .tsdb import ensure_schema
+    from .planer.tsdb import ensure_schema
 
     with _connect(cfg) as conn:
         print("TimescaleDB aktiv" if ensure_schema(conn) else "Schema angelegt (ohne TimescaleDB-Erweiterung)")
@@ -178,8 +178,8 @@ def cmd_db_init(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_import_file(cfg: Config, args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from .migrate import import_file
-    from .tsdb import ensure_schema
+    from .gemeinsam.migrate import import_file
+    from .planer.tsdb import ensure_schema
 
     with _connect(cfg) as conn:
         ensure_schema(conn)
@@ -192,9 +192,9 @@ def cmd_import_file(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_import_github(cfg: Config, args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from .github import Releases
-    from .migrate import import_pending, run_importer
-    from .tsdb import ensure_schema
+    from .gemeinsam.github import Releases
+    from .gemeinsam.migrate import import_pending, run_importer
+    from .planer.tsdb import ensure_schema
 
     cfg.require_github()
     cfg.require_db()
@@ -240,7 +240,7 @@ def cmd_probe_vehicles(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def cmd_icons(cfg: Config, args: argparse.Namespace) -> int:
-    from .icons import IconStore
+    from .planer.icons import IconStore
 
     store = IconStore(args.dir, _client(cfg))
     names = [x for x in args.names.split(",") if x] or None
@@ -264,26 +264,26 @@ def _background(name: str, fn, *args) -> None:
 def cmd_serve_map(cfg: Config, args: argparse.Namespace) -> int:
     from pathlib import Path
 
-    from . import web
-    from .icons import IconStore
+    from .planer import web
+    from .planer.icons import IconStore
 
     client = _client(cfg)
     data_dir = Path(args.data_dir)
     bbox = tuple(float(x) for x in args.bbox.split(","))
     types = ("S_BAHN", "U_BAHN", "R_BAHN") + (() if args.no_xbus else ("XPRESSBUS",))
     feed = web.VehicleFeed(client, data_dir, refresh_s=args.refresh, window_s=args.window, bbox=bbox, vehicle_types=types)
-    from .planner import InfluxReader, Planner, Reliability
+    from .planer.planner import InfluxReader, Planner, Reliability
 
     token = cfg.influx_read_token or cfg.influx_token
     if cfg.db_url:  # neue Maschine: Statistik aus der TimescaleDB
-        from .tsdb import TimescaleReader
+        from .planer.tsdb import TimescaleReader
 
         reader = TimescaleReader(cfg.db_url)
     else:
         reader = InfluxReader(cfg.influx_url, cfg.influx_org, cfg.influx_bucket, token) if token and cfg.influx_org else None
     reliability = Reliability(reader)
-    from .stationmatch import StationModels
-    from .web import SEED_DIR
+    from .planer.stationmatch import StationModels
+    from .planer.web import SEED_DIR
 
     planner = Planner(client, reliability, StationModels.load(SEED_DIR / "stations"))
     planner.shaper = feed.shape
@@ -299,6 +299,16 @@ def cmd_serve_map(cfg: Config, args: argparse.Namespace) -> int:
         signal.signal(sig, lambda *_: stop_event.set())
     if reader is not None and not args.no_prewarm:
         reliability.start_warming(stop_event)
+    if cfg.stats_db_url:
+        from .planer.webstats import WebStats
+
+        app.stats = WebStats(cfg.stats_db_url, client)
+        app.stats.start(stop_event)
+    from .planer import push
+
+    app.push = push.create(data_dir, planner, cfg.push_contact)
+    if app.push:
+        _background("Push-Pruefung", app.push.run, stop_event)
     web.serve(app, args.host, args.port, stop_event)
     return 0
 

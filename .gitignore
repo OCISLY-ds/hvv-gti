@@ -1,4 +1,5 @@
 .env
+.env.bak*
 __pycache__/
 *.pyc
 .venv/
@@ -8,3 +9,7 @@ __pycache__/
 data/
 map/data/
 map/tiles/work/
+
+# Zugmodell: Lizenz ungeklaert, nicht ins oeffentliche Repo (die Modelle aus scripts/build_models.mjs gehoeren dagegen ins Repo)
+map/seed/models/et490*.glb
+analyse/ausgabe/

@@ -7,48 +7,53 @@
 <meta name="theme-color" content="#0f1b1d">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <title>Bahnhof in 3D</title>
-<link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="station.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/jsm/"}}</script>
 </head>
 <body>
 <div id="app">
   <div id="stage">
-    <div id="map" role="application" aria-label="3D-Modell des Bahnhofs"></div>
+    <canvas id="gl" role="application" aria-label="3D-Modell des Bahnhofs"></canvas>
     <div id="labels" aria-hidden="true"></div>
+    <div id="banner" hidden aria-live="polite"></div>
+    <div id="fab">
+      <button id="tour" type="button" aria-pressed="false"><span>Rundgang ▶</span></button>
+      <button id="overview" type="button">Übersicht</button>
+    </div>
   </div>
-  <aside id="sheet" aria-label="Bahnhof und Umstieg">
+  <aside id="sheet" data-open="false" aria-label="Bahnhof und Umstieg">
+    <button id="grab" type="button" aria-label="Menü ein- oder ausklappen"><i></i></button>
     <header>
-      <h1>Bahnhof in 3D</h1>
-      <div id="stations" class="chips" role="tablist" aria-label="Bahnhof wählen"></div>
+      <h1 id="title">Bahnhof in 3D</h1>
+      <div id="stations" class="chips scroll" role="tablist" aria-label="Bahnhof wählen"></div>
     </header>
     <section aria-labelledby="h-way">
       <h2 id="h-way">Umstieg</h2>
       <div class="pair">
-        <label>Von <select id="from"></select></label>
-        <label>Nach <select id="to"></select></label>
+        <label><b class="dot from"></b>Von <select id="from"></select></label>
+        <button id="swap" type="button" aria-label="Von und Nach tauschen">⇅</button>
+        <label><b class="dot to"></b>Nach <select id="to"></select></label>
       </div>
       <div id="way" aria-live="polite"></div>
     </section>
-    <section aria-labelledby="h-levels">
-      <h2 id="h-levels">Ebene</h2>
-      <div id="levels" class="chips" role="group" aria-label="Ebene zeigen"></div>
-      <label class="row">
-        <span>Ebenenabstand</span>
-        <input id="gap" type="range" min="1" max="4" step="0.25" value="2" aria-label="Abstand zwischen den Ebenen">
-      </label>
-      <div class="row">
-        <span id="h-ctx">Umgebung</span>
+    <section aria-labelledby="h-view">
+      <h2 id="h-view">Ansicht</h2>
+      <div class="row"><span>Ebene</span><div id="levels" class="chips scroll" role="group" aria-label="Ebene zeigen"></div></div>
+      <div class="row"><span id="h-ctx">Umgebung</span>
         <div id="ctx" class="chips" role="group" aria-labelledby="h-ctx">
-          <button type="button" data-mode="full" aria-pressed="false">Voll</button>
-          <button type="button" data-mode="dim" aria-pressed="true">Gedämpft</button>
+          <button type="button" data-mode="full" aria-pressed="true">Voll</button>
+          <button type="button" data-mode="dim" aria-pressed="false">Gedämpft</button>
           <button type="button" data-mode="off" aria-pressed="false">Aus</button>
         </div>
       </div>
+      <label class="row"><span>Ebenenabstand</span><input id="gap" type="range" min="3" max="9" step="0.5" value="5" aria-label="Abstand zwischen den Ebenen"></label>
+      <ul class="legend" aria-label="Legende">
+        <li><i class="k path"></i>Dein Weg</li><li><i class="k stairs"></i>Treppe</li><li><i class="k esc"></i>Rolltreppe</li><li><i class="k lift"></i>Aufzug</li><li><i class="k tunnel"></i>Tunnel</li>
+      </ul>
     </section>
     <p id="note" class="note"></p>
   </aside>
 </div>
-<script src="vendor/maplibre-gl.js"></script>
-<script src="station.js"></script>
+<script type="module" src="station.js"></script>
 </body>
 </html>

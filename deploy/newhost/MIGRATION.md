@@ -96,7 +96,7 @@ Der Importer wiederholt fehlgeschlagene Pakete von selbst; `hvv_import_log` zeig
 |---|---|
 | Sicherung | `docker compose exec -T timescaledb pg_dump -U postgres -Fc hvv > hvv-$(date +%F).dump` (Rückspielen: `pg_restore -U postgres -d hvv --clean`). Die Rohdaten stehen zusätzlich als Pakete in den GitHub-Releases. |
 | Neu aufbauen | Datenbank löschen (`docker compose down -v`), neu starten: der Importer liest alle Pakete von vorn ein. |
-| Speicher | Ein Chunk = 7 Tage, Kompression ab 45 Tagen (`COMPRESS_AFTER` in `hvv_gti/tsdb.py`). Es gibt keine automatische Löschfrist; gewünscht: `select add_retention_policy('hvv_stop', interval '180 days');` |
+| Speicher | Ein Chunk = 7 Tage, Kompression ab 45 Tagen (`COMPRESS_AFTER` in `hvv_gti/planer/tsdb.py`). Es gibt keine automatische Löschfrist; gewünscht: `select add_retention_policy('hvv_stop', interval '180 days');` |
 | Verzögerung | Statistik hinkt dem Pi um höchstens `HVV_SHIP_INTERVAL` (6 h) + `HVV_IMPORT_INTERVAL` (5 min) hinterher. Für die Zuverlässigkeits-Prozente des Planers (30 Tage Rückblick) ist das unerheblich. Kürzer: `HVV_SHIP_INTERVAL=3600` auf dem Pi (24 Pakete/Tag, bis ca. 40 Tage je Release). |
 | GitHub-Grenzen | Pro Release höchstens 1000 Anhänge (bei 6-h-Paketen ca. 120 je Monat, deshalb ein Release je Monat); je Anhang höchstens 2 GB. |
 | Aufrufbudget | Planer und Sammler nutzen dasselbe GTI-Konto. Der Planer ruft nur auf Anfrage ab (Stationssuche, Routen, Abfahrten), begrenzt durch `--planner-rate`. |

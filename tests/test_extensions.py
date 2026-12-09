@@ -3,8 +3,8 @@ import time
 import unittest
 from pathlib import Path
 
-from hvv_gti import web
-from hvv_gti.extensions import DOLLERN, Seed, extend
+from hvv_gti.planer import web
+from hvv_gti.planer.extensions import DOLLERN, Seed, extend
 
 from tests.test_web import FakeClient
 

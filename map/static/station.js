@@ -1,447 +1,663 @@
-// Bahnhof in 3D: ein Diorama aus MapLibre fill-extrusion. Boden mit Strassen, Gebaeuden, Baeumen, Gruen und Wasser liegt auf Ebene 0;
-// darunter haengen die Ebenen des Bahnhofs (Bahnsteige, Gaenge, Gleise, Raeume, Treppenstufen, Aufzuege), der Umsteigeweg ist ein Band.
-// Modell: /stations/<id>.json (hvv_gti/stationmap.py), Umgebung: /stations/<id>.ctx.json (hvv_gti/stationctx.py), beides aus OpenStreetMap.
-// Hoehe einer Ebene = (Ebene - tiefste Ebene) * Ebenenabstand. Schrift (Strassen, Orte, Gleise) sind HTML-Marken, weil MapLibre-Symbole am
-// Boden kleben; ihre Hoehe wird beim Projizieren nachgefuehrt.
-(() => {
-  "use strict";
-  const $ = (id) => document.getElementById(id);
-  const query = new URLSearchParams(location.search);
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => location.reload());
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches || query.has("still"); // ?still: ohne Animation (Screenshots)
-  document.documentElement.dataset.scene = dark ? "dark" : "light";
+// Bahnhof in 3D (three.js): Umgebung, Ebenen, Gleise mit S-Bahn-Zuegen und der Umsteigeweg als Band mit Pfeilen.
+// Fuer das Handy gebaut: der Weg ist immer sichtbar (auch durch Boeden hindurch), Ebenen ausserhalb der Route sind ausgeblendet,
+// Start und Ziel sind Leuchtsaeulen, der Rundgang fliegt Schritt fuer Schritt mit und nennt jeden Abschnitt gross am oberen Rand.
+// Modell: /stations/<id>.json + .ctx.json (hvv_gti/planer/stationmap.py, stationctx.py), Zug: /models/et490.glb. Geometrie: stationgeo.js.
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import * as G from "./stationgeo.js";
 
-  const C = dark
-    ? { ground: "#10131b", slab: "#232733", road: "#6b7088", roadEdge: "#3a3e50", walk: "#4b5066", green: "#2f4d3d", wood: "#27422f", water: "#2a4658", bld: "#1c1f2d", crown: ["#1f3b2b", "#264633", "#1a3325"], trunk: "#3b2f27",
-        wp: "#5d767a", S: "#33b873", U: "#3d92e8", R: "#e0645e", "?": "#8497a0", track: "#080a10", room: "#3a5360", step: "#e4a519", esc: "#f08a3c", lift: "#5cc8cf", path: "#ff5a63", casing: "#ffffff", pick: "#ffd24a" }
-    : { ground: "#dfe6e6", slab: "#eef2f1", road: "#ffffff", roadEdge: "#c9d3d2", walk: "#e2e8e7", green: "#cfe5cf", wood: "#b9d6bb", water: "#bcd8e6", bld: "#cfd6da", crown: ["#8fbf94", "#7cb083", "#a0cba3"], trunk: "#8a7766",
-        wp: "#9fb2b4", S: "#1f9a5a", U: "#1d6fc0", R: "#c4413b", "?": "#7a8c94", track: "#44575a", room: "#b9c9cb", step: "#c8870f", esc: "#d96d1c", lift: "#0b6b73", path: "#d4141c", casing: "#ffffff", pick: "#f0a500" };
-  const MODE_NAME = { S: "S-Bahn", U: "U-Bahn", R: "Regional/Fern", "?": "Bahnsteig" };
-  const MODE_ORDER = { U: 0, S: 1, R: 2, "?": 3 };
-  const fmtLevel = (l) => String(l).replace("-", "−");
-  const mmss = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`);
+const $ = (id) => document.getElementById(id);
+const query = new URLSearchParams(location.search);
+const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => location.reload());
+const still = query.has("still"); // ?still: keine Animation (Screenshots, Tests)
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches || still;
+const coarse = matchMedia("(pointer: coarse)").matches;
+document.documentElement.dataset.scene = dark ? "dark" : "light";
 
-  let map, model, ctx = null, minL = 0, gapIdx = 2, selLevel = null, ctxMode = "dim", dotTimer = 0, pathPts = [], labels = [], labelQueued = false;
-  const LH = () => 3.2 * gapIdx; // Meter zwischen zwei Ebenen
-  const levelZ = (l) => (l - minL) * LH();
-  const kxy = () => [111320 * Math.cos((model.center[1] * Math.PI) / 180), 110574];
+const C = dark
+  ? { sky: "#10131b", slab: "#1d212b", slabSide: "#12151c", road: "#2f333e", walk: "#464b5a", mark: "#8d93a6", green: "#2b4a37", wood: "#223e2d", water: "#23405a",
+      walls: ["#3b3e4c", "#343848", "#403d48", "#2f3441", "#3a4048"], roof: "#262a35", crowns: ["#2f5c3f", "#3a6b49", "#295239"], trunk: "#4a3a30",
+      S: "#25a866", U: "#3a8ee6", R: "#d95a54", "?": "#7d909a", wp: "#58607a", room: "#3d5766", step: "#cf9a22", stepTop: "#f0bb3d", esc: "#d9702a", escTop: "#ff9448", lift: "#4fc3cb",
+      edge: "#ffd23f", rail: "#aeb4bf", from: "#2fd27e", to: "#ff4d5e", trench: "#15171d", tunnel: "#6fb8e0", tunnelLine: "#59b6ee", openLine: "#4a4f5d",
+      pole: "#7c8394", wood2: "#6b4f3a", conifers: ["#26543a", "#2d6244", "#214a33"],
+      bike: "#8c4543", deck: "#555a66", dam: "#2f4a38", tiles: ["#4d3535", "#433a3a", "#3a3d45", "#4a3d36"], dome: "#3d6c5e", hall: "#566170" }
+  : { sky: "#cfe3ee", slab: "#e9eeeb", slabSide: "#b9c3bf", road: "#8a919b", walk: "#d9ddd8", mark: "#f4f4ef", green: "#8cc17a", wood: "#6aa35f", water: "#8cc4e2",
+      walls: ["#e7e0d4", "#ddd4c6", "#d3d9de", "#e4d0c1", "#d9d5d0"], roof: "#9ba4aa", crowns: ["#4f9a58", "#5fae62", "#3f8a4c"], trunk: "#7a6150",
+      S: "#1f9a5a", U: "#2f7fd1", R: "#c4413b", "?": "#7a8c94", wp: "#aab6bd", room: "#b9c9cb", step: "#d49a1c", stepTop: "#f2b92e", esc: "#d96d1c", escTop: "#ff8a3d", lift: "#33b3bb",
+      edge: "#ffcf2e", rail: "#cdd2d8", from: "#18b866", to: "#f0364a", trench: "#6e6b66", tunnel: "#2f87c4", tunnelLine: "#1f78c8", openLine: "#6f7580",
+      pole: "#59616b", wood2: "#9b6e46", conifers: ["#2f7048", "#3a7f52", "#28603c"],
+      bike: "#c4604f", deck: "#b7bcc0", dam: "#7fa66d", tiles: ["#b0654f", "#9a5a48", "#7d7f84", "#8a5f4f"], dome: "#79b19b", hall: "#a9b6bd" };
 
-  // ---- Ausdruecke ----
-  const level = (prop) => ["*", ["-", ["to-number", ["get", prop]], minL], LH()];
-  const zl = (prop, off) => ["+", level(prop), off];
-  const zg = (off) => Math.max(0, levelZ(0) + off); // Hoehe des Bodens (Ebene 0) plus Versatz in Metern (MapLibre verlangt >= 0)
+const MODE_NAME = { S: "S-Bahn", U: "U-Bahn", R: "Regional/Fern", "?": "Bahnsteig" };
+const MODE_ORDER = { U: 0, S: 1, R: 2, "?": 3 };
+const fmtLevel = (l) => String(l).replace("-", "−");
+const mmss = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`);
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
 
-  const KINDS = [
-    { id: "track", f: ["==", ["get", "k"], "track"], base: () => zl("l", -0.35), top: () => zl("l", -0.05), color: C.track, op: [1, 0.2], dim: true },
-    { id: "walk", f: ["==", ["get", "k"], "walk"], base: () => zl("l", -0.3), top: () => zl("l", 0), color: C.wp, op: [1, 0.2], dim: true },
-    { id: "floor", f: ["==", ["get", "k"], "floor"], base: () => zl("l", -0.55), top: () => zl("l", 0.15), color: ["match", ["get", "m"], "S", C.S, "U", C.U, "R", C.R, C["?"]], op: [1, 0.22], dim: true },
-    { id: "room", f: ["==", ["get", "k"], "room"], base: () => zl("l", 0), top: () => zl("l", 2.6), color: C.room, op: [0.55, 0.1], dim: true },
-    { id: "step", f: ["==", ["get", "k"], "step"], base: () => zl("l", -0.45), top: () => zl("l", 0.05), color: C.step, op: [1, 0], dim: false, near: true },
-    { id: "esc", f: ["==", ["get", "k"], "esc"], base: () => zl("l", -0.45), top: () => zl("l", 0.05), color: C.esc, op: [1, 0], dim: false, near: true },
-    { id: "lift", f: ["==", ["get", "k"], "lift"], base: () => zl("l", -0.3), top: () => zl("l", 0.4), color: C.lift, op: [0.65, 0], dim: false, span: true },
-  ];
-  // Umgebung: Quelle, Filter, Basis, Hoehe, Farbe, Deckkraft (voll)
-  const CTX = [
-    { id: "slab", src: "c-slab", base: () => zg(-7), top: () => zg(0), color: C.slab, op: 1 },
-    { id: "water", src: "c-water", base: () => zg(0), top: () => zg(0.05), color: C.water, op: 1 },
-    { id: "green", src: "c-green", base: () => zg(0), top: () => zg(0.18), color: ["match", ["get", "k"], "wood", C.wood, C.green], op: 1 },
-    { id: "edge", src: "c-road", f: ["==", ["get", "k"], "edge"], base: () => zg(0), top: () => zg(0.3), color: C.roadEdge, op: 1 },
-    { id: "road", src: "c-road", f: ["==", ["get", "k"], "road"], base: () => zg(0), top: () => zg(0.42), color: C.road, op: 1 },
-    { id: "wpath", src: "c-road", f: ["==", ["get", "k"], "walk"], base: () => zg(0), top: () => zg(0.5), color: C.walk, op: 1 },
-    { id: "bld", src: "c-bld", base: () => ["+", zg(0), ["to-number", ["get", "m"], 0]], top: () => ["+", zg(0), ["to-number", ["get", "h"]]], color: C.bld, op: 0.94 },
-    { id: "trunk", src: "c-tree", f: ["==", ["get", "k"], "trunk"], base: () => zg(0.3), top: () => zg(2.6), color: C.trunk, op: 1 },
-    { id: "crown", src: "c-tree", f: ["==", ["get", "k"], "crown"], base: () => zg(2.2), top: () => ["+", zg(2.2), ["to-number", ["get", "t"]]], color: ["match", ["get", "v"], 0, C.crown[0], 1, C.crown[1], C.crown[2]], op: 1 },
-  ];
-  const CTX_DIM = 0.3;
+// ---------- Renderer, Szene, Kamera ----------
+const canvas = $("gl");
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" }); }
+catch (e) { $("note").textContent = "Dieses Gerät oder dieser Browser kann kein WebGL. Die 3D-Ansicht ist hier nicht verfügbar."; throw e; }
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, coarse ? 2 : 1.5));
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.shadowMap.enabled = !coarse && query.get("shadows") !== "0"; // Schatten nur am Rechner, am Handy kostet das zu viel
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(C.sky);
+scene.fog = new THREE.Fog(C.sky, 700, 2600);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.5, 6000);
+camera.position.set(120, 110, 140);
+scene.add(new THREE.HemisphereLight(dark ? 0x8a99d6 : 0xffffff, dark ? 0x1a1d27 : 0x9aa7a0, dark ? 1.25 : 1.35));
+const sun = new THREE.DirectionalLight(dark ? 0xa9b8ff : 0xfff0da, dark ? 1.4 : 2.6);
+sun.position.set(-190, 270, 130);
+sun.castShadow = renderer.shadowMap.enabled;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -260, right: 260, top: 260, bottom: -260, near: 10, far: 900 });
+sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.6;
+scene.add(sun, sun.target);
 
-  function filters(k) {
-    const on = [k.f];
-    const dim = [k.f];
-    if (selLevel !== null) {
-      if (k.near) on.push([">=", ["get", "l"], selLevel - 1], ["<=", ["get", "l"], selLevel + 1]);
-      else if (k.span) on.push(["<=", ["get", "l"], selLevel], [">=", ["get", "h"], selLevel]);
-      else on.push(["==", ["get", "l"], selLevel]);
-      if (k.dim) dim.push(["!=", ["get", "l"], selLevel]);
+const controls = new OrbitControls(camera, canvas);
+Object.assign(controls, { enableDamping: true, dampingFactor: 0.09, minDistance: 10, maxDistance: 900, maxPolarAngle: Math.PI * 0.49, rotateSpeed: 0.8, zoomSpeed: 0.9, screenSpacePanning: true });
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+
+const T = G.textures(dark);
+const world = new THREE.Group(), ctxGroup = new THREE.Group(), railGroup = new THREE.Group(), stationGroup = new THREE.Group(), pathGroup = new THREE.Group(), trainGroup = new THREE.Group();
+world.add(ctxGroup, railGroup, stationGroup, pathGroup, trainGroup);
+scene.add(world);
+
+// ---------- Zustand ----------
+let model = null, ctx = null, f = null, LH = 5, selLevel = "route", ctxMode = "full", ctxTouched = false;
+let levelGroups = new Map(), pathPts = [], cumH = [], cum3 = [], stepRanges = [], activeLevels = new Set(), trains = [], labels = [];
+let walker = null, focusMesh = null, arrowTexs = [], ctxMats = [], ctxObjs = {}, trainTemplate = null, tunnelLevels = new Set();
+let follow = false, followYaw = 0, userAt = 0, walkD = 0, walkHold = 0, curStep = -1, tween = null, labelFrame = 0;
+const tmp = new THREE.Vector3();
+
+function resize() {
+  const box = $("stage").getBoundingClientRect();
+  renderer.setSize(Math.max(1, box.width), Math.max(1, box.height), false);
+  camera.aspect = box.width / Math.max(1, box.height);
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($("stage"));
+
+// ---------- Umgebung ----------
+const std = (o = {}) => new THREE.MeshStandardMaterial({ roughness: 0.92, ...o });
+
+function setCtxMode(mode) {
+  ctxMode = mode;
+  ctxGroup.visible = mode !== "off";
+  for (const b of $("ctx").children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  const dim = mode === "dim";
+  for (const m of ctxMats) { m.transparent = dim; m.opacity = dim ? (m.userData.dim ?? 0.3) : 1; m.depthWrite = !dim; m.needsUpdate = true; }
+  if (ctxObjs.slab) ctxObjs.slab.visible = !dim; // Boden weg: der Untergrund liegt frei
+  for (const o of Object.values(ctxObjs)) o.traverse?.((n) => { if (n.isMesh) n.castShadow = !dim && n.userData.shadow; });
+  queueLabels();
+}
+
+// Eigene Modelle (scripts/build_models.mjs): { name: [{ role, geo }] }; fehlt eine Datei, bleibt die Umgebung ohne Baeume und Moebel
+const props = {};
+async function loadProps() {
+  const loader = new GLTFLoader();
+  await Promise.all(["tree-broad", "tree-broad-far", "tree-conifer", "tree-conifer-far", "lamp", "bench", "signal"].map(async (name) => {
+    try {
+      const gltf = await loader.loadAsync(`models/${name}.glb`), parts = [];
+      gltf.scene.traverse((o) => o.isMesh && parts.push({ role: o.material.name, geo: o.geometry }));
+      props[name] = parts;
+    } catch (e) { console.warn(`Modell ${name} fehlt`, e); }
+  }));
+}
+
+// Offene Gleise unter Strassenhoehe (Einschnitt) und ihre Bahnsteige: dort bekommt die Bodenplatte einen Graben. Tunnel bleiben unter der Platte.
+function openCuts(st) {
+  const lines = st.tracks.filter((t) => !t.tn && t.l < 0).map((t) => ({ pts: t.c, y: t.y }));
+  const polys = st.floors.filter((fl) => fl.l < 0).filter((fl) => { const c = fl.ring.reduce((a, p) => [a[0] + p[0] / fl.ring.length, a[1] + p[1] / fl.ring.length], [0, 0]), t = nearestTrack(c[0], c[1], fl.l, st.tracks); return t && !t.tn; }).map((fl) => ({ ring: fl.ring, y: fl.y }));
+  return { lines, polys };
+}
+
+function buildContext(st) {
+  ctxGroup.clear(); ctxMats = []; ctxObjs = {};
+  const gr = G.buildGround(model, f, ctx, C, openCuts(st));
+  const add = (name, geo, mat, { shadow = false, receive = true } = {}) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.receiveShadow = receive && renderer.shadowMap.enabled; m.userData.shadow = shadow; m.castShadow = shadow && renderer.shadowMap.enabled;
+    ctxMats.push(mat); ctxObjs[name] = m; ctxGroup.add(m);
+  };
+  add("slab", gr.slab, std({ vertexColors: true }));
+  add("green", gr.green, std({ vertexColors: true }));
+  add("water", gr.water, std({ vertexColors: true, roughness: 0.25, metalness: 0.1 }));
+  if (!ctx) return;
+  const roads = G.buildRoads(ctx, f, C);
+  add("walk", roads.walk, std({ vertexColors: true }));
+  add("road", roads.road, std({ vertexColors: true, roughness: 0.85 }));
+  add("mark", roads.mark, std({ vertexColors: true }));
+  add("bike", roads.bike, std({ vertexColors: true, roughness: 0.85 }));
+  add("deck", roads.deck, std({ vertexColors: true }), { shadow: true });
+  add("bld", G.buildBuildings(ctx, f, C), std({ vertexColors: true, map: T.facade, emissiveMap: T.glow, emissive: 0xffffff, emissiveIntensity: dark ? 1 : 0, roughness: 0.8 }), { shadow: true });
+  ctxObjs.bld.material.userData.dim = 0.1; // gedaempft: Gebaeude nur als Hauch, sonst verdecken sie den Untergrund
+  for (const m of [...G.makeTrees(props, G.treePoints(ctx, f, gr.bounds), C, coarse ? 90 : 140), ...G.makeFixtures(props, ctx, f, C, dark)]) { ctxMats.push(m.material); ctxGroup.add(m); m.userData.shadow = !!m.castShadow; }
+  sun.target.position.set(0, 0, 0);
+}
+
+// Bahnnetz rund um den Ausschnitt: Tunnel als blaues Band in ihrer Tiefe (Roentgenblick durch den Boden), offene Strecke grau auf dem Boden
+function buildRails() {
+  for (const o of [...railGroup.children]) { o.geometry.dispose(); o.material.dispose(); }
+  railGroup.clear();
+  if (!ctx || !ctx.rails) return;
+  const r = G.buildRails(ctx.rails, f, G.boundsOf(model, f, false), LH);
+  if (r.open) railGroup.add(new THREE.Mesh(r.open, new THREE.MeshBasicMaterial({ color: C.openLine, fog: true })));
+  if (r.tunnel) { const m = new THREE.Mesh(r.tunnel, new THREE.MeshBasicMaterial({ color: C.tunnelLine, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false })); m.renderOrder = 5; railGroup.add(m); }
+}
+
+// ---------- Bahnhofsebenen ----------
+const baseMat = (kind) => {
+  if (kind === "ballast") return std({ map: T.ballast, roughness: 1 });
+  if (kind === "ballastT") return std({ map: T.ballast, color: dark ? 0x9aa0b0 : 0x6f7480, roughness: 1 });
+  if (kind === "tunnel") { const m = std({ vertexColors: true, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide }); m.userData.base = { opacity: 0.12, transparent: true }; return m; }
+  const m = std({ vertexColors: true, roughness: kind === "rail" ? 0.35 : 0.78, metalness: kind === "rail" ? 0.7 : 0 });
+  if (kind === "room") { m.transparent = true; m.opacity = 0.2; m.depthWrite = false; }
+  if (kind === "lift") { m.transparent = true; m.opacity = 0.5; m.depthWrite = false; m.emissive = new THREE.Color(C.lift); m.emissiveIntensity = 0.25; }
+  if (kind === "edge") { m.emissive = new THREE.Color(C.edge); m.emissiveIntensity = 0.35; }
+  m.userData.base = { opacity: m.opacity, transparent: m.transparent };
+  return m;
+};
+
+function buildStation() {
+  for (const { mats } of levelGroups.values()) mats.forEach((m) => m.dispose());
+  outerMat?.dispose(); outerMat = null;
+  stationGroup.clear(); levelGroups = new Map();
+  const st = G.buildStation(model, f, LH, C, ctx && ctx.rails);
+  if (st.outer) { const mat = baseMat("bridge"), mesh = new THREE.Mesh(st.outer, mat); mesh.receiveShadow = renderer.shadowMap.enabled; stationGroup.add(mesh); outerMat = mat; } // Bruecken im Bahnnetz: immer sichtbar
+  for (const [lv, kinds] of st.levels) {
+    const group = new THREE.Group(), mats = [];
+    for (const [kind, geo] of Object.entries(kinds)) {
+      const mat = baseMat(kind), mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = renderer.shadowMap.enabled;
+      mats.push(mat); group.add(mesh);
     }
-    return { on: ["all", ...on], dim: selLevel !== null && k.dim ? ["all", ...dim] : ["==", ["get", "k"], "__keine"] };
+    stationGroup.add(group); levelGroups.set(lv, { group, mats });
   }
+  trainTracks = st.tracks;
+  tunnelLevels = new Set(st.tracks.filter((t) => t.tn).map((t) => levelKeyOf(t.l)));
+  applyLevelFocus();
+  return st;
+}
+let trainTracks = [], outerMat = null;
 
-  function layerDef(id, source, f, base, top, color, opacity) {
-    const def = { id, type: "fill-extrusion", source, paint: { "fill-extrusion-color": color, "fill-extrusion-base": base, "fill-extrusion-height": top, "fill-extrusion-opacity": opacity, "fill-extrusion-vertical-gradient": true } };
-    if (f) def.filter = f;
-    return def;
-  }
-
-  function ctxOpacity(c) {
-    return ctxMode === "full" ? c.op : ctxMode === "dim" ? (c.id === "slab" ? 0 : Math.min(c.op, CTX_DIM)) : 0; // gedaempft: ohne Bodenplatte, der Untergrund bleibt sichtbar
-  }
-
-  function addLayers() {
-    for (const k of KINDS) {
-      const f = filters(k);
-      map.addLayer(layerDef(`${k.id}-on`, "st", f.on, k.base(), k.top(), k.color, k.op[0]));
-      if (k.dim) map.addLayer(layerDef(`${k.id}-dim`, "st", f.dim, k.base(), k.top(), k.color, k.op[1]));
-      if (k.id === "floor") map.addLayer(layerDef("pick", "st", ["==", ["get", "p"], "__keiner"], zl("l", -0.55), zl("l", 0.3), C.pick, 1));
+// Ebenen, die nicht zur Route gehoeren (oder nicht gewaehlt sind), werden fast durchsichtig
+function applyLevelFocus() {
+  const act = selLevel === "all" ? null : selLevel === "route" ? (activeLevels.size ? activeLevels : null) : new Set([selLevel]);
+  for (const [lv, { mats }] of levelGroups) {
+    const ghost = act && !act.has(lv);
+    for (const m of mats) {
+      const b = m.userData.base || { opacity: 1, transparent: false };
+      m.transparent = ghost || b.transparent; m.opacity = ghost ? Math.min(b.opacity, 0.08) : b.opacity; m.depthWrite = !m.transparent; m.needsUpdate = true;
     }
-    map.addLayer(layerDef("path-casing", "path", ["==", ["get", "k"], "casing"], zl("l", 0.2), zl("l", 0.5), C.casing, 0.95));
-    map.addLayer(layerDef("path-on", "path", ["==", ["get", "k"], "path"], zl("l", 0.5), zl("l", 0.95), C.path, 1));
-    map.addLayer(layerDef("dot", "dot", ["has", "l"], zl("l", 0.95), zl("l", 2.4), C.path, 1));
-    // Die Umgebung kommt zuletzt: halbdurchsichtige Flaechen werden dann ueber den Untergrund geblendet statt ihn per Tiefentest zu verdecken
-    for (const c of CTX) map.addLayer(layerDef(`c-${c.id}`, c.src, c.f, c.base(), c.top(), c.color, ctxOpacity(c)));
   }
+  for (const t of trains) t.root.visible = !act || act.has(t.level);
+  queueLabels();
+}
 
-  function applyHeights() {
-    for (const c of CTX) {
-      map.setPaintProperty(`c-${c.id}`, "fill-extrusion-base", c.base());
-      map.setPaintProperty(`c-${c.id}`, "fill-extrusion-height", c.top());
-    }
-    for (const k of KINDS) {
-      for (const suffix of ["on", "dim"]) {
-        const id = `${k.id}-${suffix}`;
-        if (!map.getLayer(id)) continue;
-        map.setPaintProperty(id, "fill-extrusion-base", k.base());
-        map.setPaintProperty(id, "fill-extrusion-height", k.top());
+// ---------- Zuege ----------
+// Das Modell hat nur ein Material: Farben je Vertex nach Hoehe und Normale (Fahrwerk dunkel, Dach hellgrau, Hülle rot), Teile zu einem Mesh verschmolzen
+async function loadTrain() {
+  try {
+    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("models/et490.glb");
+    gltf.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(gltf.scene), c = box.getCenter(new THREE.Vector3());
+    const chassis = new THREE.Color("#2a2d34"), roof = new THREE.Color(dark ? "#8c929c" : "#d4d8dd"), body = new THREE.Color(dark ? "#b3202f" : "#d3202f"), lower = new THREE.Color(dark ? "#7d1d27" : "#a51a27");
+    const parts = [];
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const pos = o.geometry.getAttribute("position"), nor = o.geometry.getAttribute("normal"), n = pos.count;
+      const P = new Float32Array(n * 3), N = new Float32Array(n * 3), K = new Float32Array(n * 3), v = new THREE.Vector3(), w = new THREE.Vector3(), nm = new THREE.Matrix3().getNormalMatrix(o.matrixWorld), col = new THREE.Color();
+      for (let i = 0; i < n; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); v.x -= c.x; v.z -= c.z; v.y -= box.min.y;
+        w.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+        col.copy(v.y < 0.55 ? chassis : w.y > 0.7 && v.y > 1.9 ? roof : v.y < 1.0 ? lower : body);
+        P.set([v.x, v.y, v.z], i * 3); N.set([w.x, w.y, w.z], i * 3); K.set([col.r, col.g, col.b], i * 3);
       }
-    }
-    for (const [id, a, b] of [["pick", -0.55, 0.3], ["path-casing", 0.2, 0.5], ["path-on", 0.5, 0.95], ["dot", 0.95, 2.4]]) {
-      map.setPaintProperty(id, "fill-extrusion-base", zl("l", a));
-      map.setPaintProperty(id, "fill-extrusion-height", zl("l", b));
-    }
-    queueLabels();
-  }
-
-  function applyFilters() {
-    for (const k of KINDS) {
-      const f = filters(k);
-      map.setFilter(`${k.id}-on`, f.on);
-      if (k.dim) map.setFilter(`${k.id}-dim`, f.dim);
-    }
-  }
-
-  function applyCtxMode() {
-    for (const c of CTX) {
-      map.setPaintProperty(`c-${c.id}`, "fill-extrusion-opacity", ctxOpacity(c));
-      map.setLayoutProperty(`c-${c.id}`, "visibility", ctxMode === "off" ? "none" : "visible");
-    }
-    queueLabels();
-  }
-
-  // ---- Geometrie ----
-  function quad(a, b, half, kx, ky, ext = 0.8) {
-    const dx = (b[0] - a[0]) * kx, dy = (b[1] - a[1]) * ky, d = Math.hypot(dx, dy) || 1;
-    const ux = dx / d, uy = dy / d, nx = -uy * half, ny = ux * half, ex = ux * half * ext, ey = uy * half * ext;
-    const P = (p, s, e) => [p[0] + (s * nx + e * ex) / kx, p[1] + (s * ny + e * ey) / ky];
-    return [P(a, 1, -1), P(b, 1, 1), P(b, -1, 1), P(a, -1, -1), P(a, 1, -1)];
-  }
-
-  const ROAD_W = { motorway: 9, trunk: 9, primary: 8, secondary: 7, tertiary: 6.2, unclassified: 5.4, residential: 5, living_street: 4.6, service: 3.2, pedestrian: 4, cycleway: 1.9, footway: 1.7, path: 1.4, steps: 1.8, track: 2.6 };
-  const WALKS = new Set(["footway", "path", "steps", "cycleway", "pedestrian"]);
-  const poly = (ring, props) => ({ type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: [ring] } });
-
-  function roadFeatures(c) {
-    const [kx, ky] = kxy(), out = [];
-    for (const r of c.roads) {
-      const w = ROAD_W[r.c] || ROAD_W[r.c.replace("_link", "")] || 3.2, walk = WALKS.has(r.c);
-      for (let i = 0; i < r.g.length - 1; i++) {
-        if (!walk) out.push(poly(quad(r.g[i], r.g[i + 1], w / 2 + 0.7, kx, ky), { k: "edge" }));
-        out.push(poly(quad(r.g[i], r.g[i + 1], w / 2, kx, ky), { k: walk ? "walk" : "road" }));
-      }
-    }
-    return out;
-  }
-
-  function hash(lon, lat) {
-    const n = Math.sin(lon * 12989.8 + lat * 78233.1) * 43758.5453;
-    return n - Math.floor(n);
-  }
-
-  function treeFeatures(c) {
-    const [kx, ky] = kxy(), out = [];
-    for (const [lon, lat] of c.trees) {
-      const h = hash(lon, lat), r = 2.2 + h * 1.5, t = 3.2 + h * 3.4, v = Math.floor(h * 3);
-      const ring = [];
-      for (let i = 0; i <= 8; i++) ring.push([lon + (Math.cos((i / 8) * 2 * Math.PI) * r) / kx, lat + (Math.sin((i / 8) * 2 * Math.PI) * r) / ky]);
-      const s = 0.22;
-      out.push(poly([[lon - s / kx, lat - s / ky], [lon + s / kx, lat - s / ky], [lon + s / kx, lat + s / ky], [lon - s / kx, lat + s / ky], [lon - s / kx, lat - s / ky]], { k: "trunk" }));
-      out.push(poly(ring, { k: "crown", t, v }));
-    }
-    return out;
-  }
-
-  function bbox() {
-    if (model.bbox) return model.bbox;
-    const [lon, lat] = model.center;
-    return [lon - 0.0055, lat - 0.003, lon + 0.0055, lat + 0.003];
-  }
-
-  function setContext() {
-    const fc = (features) => ({ type: "FeatureCollection", features });
-    const [w, s, e, n] = bbox();
-    map.getSource("c-slab").setData(fc([poly([[w, s], [e, s], [e, n], [w, n], [w, s]], {})]));
-    if (!ctx) { for (const id of ["c-road", "c-bld", "c-tree", "c-green", "c-water"]) map.getSource(id).setData(fc([])); return; }
-    map.getSource("c-road").setData(fc(roadFeatures(ctx)));
-    map.getSource("c-bld").setData(fc(ctx.buildings.map((b) => poly(b.g, { h: b.h, m: b.m || 0 }))));
-    map.getSource("c-tree").setData(fc(treeFeatures(ctx)));
-    map.getSource("c-green").setData(fc(ctx.green.map((g) => poly(g.g, { k: g.k }))));
-    map.getSource("c-water").setData(fc(ctx.water.map((g) => poly(g.g, {}))));
-  }
-
-  // ---- Weg als Band ----
-  // Punkte [lon, lat, ebene], Wechsel der Ebene (Treppe, Aufzug) in kleine Schritte zerlegt, damit das Band ansteigt
-  function densify(g) {
-    const out = [];
-    for (let i = 0; i < g.length - 1; i++) {
-      const a = g[i], b = g[i + 1];
-      const n = a[2] === b[2] ? 1 : 8;
-      for (let j = 0; j < n; j++) out.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n, a[2] + ((b[2] - a[2]) * j) / n]);
-    }
-    out.push(g[g.length - 1]);
-    return out;
-  }
-
-  function showPath(path) {
-    clearInterval(dotTimer);
-    const [kx, ky] = kxy();
-    const features = [];
-    pathPts = [];
-    if (path && path.g) {
-      pathPts = densify(path.g);
-      for (let i = 0; i < pathPts.length - 1; i++) {
-        const a = pathPts[i], b = pathPts[i + 1], l = Math.max(a[2], b[2]);
-        if (Math.hypot((b[0] - a[0]) * kx, (b[1] - a[1]) * ky) < 0.05) continue;
-        features.push({ type: "Feature", properties: { k: "casing", l }, geometry: { type: "Polygon", coordinates: [quad(a, b, 1.7, kx, ky)] } });
-        features.push({ type: "Feature", properties: { k: "path", l }, geometry: { type: "Polygon", coordinates: [quad(a, b, 1.05, kx, ky)] } });
-      }
-    }
-    map.getSource("path").setData({ type: "FeatureCollection", features });
-    map.getSource("dot").setData({ type: "FeatureCollection", features: [] });
-    if (pathPts.length > 1 && !reduced) animateDot(kx, ky);
-  }
-
-  function animateDot(kx, ky) {
-    const lens = [0];
-    for (let i = 1; i < pathPts.length; i++) lens.push(lens[i - 1] + Math.hypot((pathPts[i][0] - pathPts[i - 1][0]) * kx, (pathPts[i][1] - pathPts[i - 1][1]) * ky) + Math.abs(pathPts[i][2] - pathPts[i - 1][2]) * 3);
-    const total = lens[lens.length - 1] || 1, started = performance.now(), cycle = Math.min(14000, Math.max(5000, total * 70));
-    dotTimer = setInterval(() => {
-      const f = ((performance.now() - started) % (cycle + 1200)) / cycle;
-      if (f > 1) return;
-      const d = f * total;
-      let i = 1;
-      while (i < lens.length - 1 && lens[i] < d) i++;
-      const t = (d - lens[i - 1]) / ((lens[i] - lens[i - 1]) || 1);
-      const a = pathPts[i - 1], b = pathPts[i];
-      const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-      const r = 1.1;
-      map.getSource("dot").setData({ type: "FeatureCollection", features: [{ type: "Feature", properties: { l: p[2] }, geometry: { type: "Polygon", coordinates: [[[p[0] - r / kx, p[1] - r / ky], [p[0] + r / kx, p[1] - r / ky], [p[0] + r / kx, p[1] + r / ky], [p[0] - r / kx, p[1] + r / ky], [p[0] - r / kx, p[1] - r / ky]]] } }] });
-    }, 66);
-  }
-
-  // ---- Beschriftung ----
-  function el(tag, text, cls) {
-    const n = document.createElement(tag);
-    if (text !== undefined) n.textContent = text;
-    if (cls) n.className = cls;
-    return n;
-  }
-
-  function buildLabels() {
-    const box = $("labels");
-    box.replaceChildren();
-    labels = [];
-    const add = (node, o) => { box.append(node); labels.push({ node, ...o }); };
-    for (const p of model.platforms) {
-      const n = el("div", undefined, `lbl plat m-${p.mode}`);
-      n.append(el("span", p.label.split(" · ").pop()));
-      add(n, { kind: "plat", prio: 0, lon: p.lon, lat: p.lat, lvl: p.level, lift: 2.4, minZoom: 0 });
-    }
-    for (const e of model.entrances) {
-      const text = e.name || (e.ref && e.ref.length <= 4 ? e.ref : "");
-      if (!text) continue; // lange Inventarnummern sind keine Beschriftung
-      const n = el("div", undefined, "lbl ent");
-      n.append(el("i"), el("span", text));
-      add(n, { kind: "ent", prio: 1, lon: e.lon, lat: e.lat, lvl: 0, lift: 1.4, minZoom: 16.6 });
-    }
-    if (ctx) {
-      ctx.pois.forEach((p, i) => {
-        const n = el("div", undefined, `lbl poi c-${p.k}`);
-        n.append(el("i"));
-        if (p.n) n.append(el("span", p.n));
-        add(n, { kind: "poi", prio: 2 + i / 100, lon: p.x, lat: p.y, lvl: 0, lift: 1.4, minZoom: p.k === "bus" ? 16.8 : 16 });
-      });
-      ctx.labels.forEach((s, i) => add(el("div", s.n, "lbl street"), { kind: "street", prio: 5 + s.r + i / 100, lon: s.x, lat: s.y, lvl: 0, lift: 0.6, minZoom: 15.4, bearing: s.a }));
-    }
-    for (const l of labels) { l.w = l.node.offsetWidth; l.h = l.node.offsetHeight; }
-    labels.sort((a, b) => a.prio - b.prio);
-    queueLabels();
-  }
-
-  function queueLabels() {
-    if (labelQueued) return;
-    labelQueued = true;
-    requestAnimationFrame(() => { labelQueued = false; placeLabels(); });
-  }
-
-  const EARTH = 40075016.686;
-  function screen(lon, lat, meters) {
-    const p = map.project([lon, lat]);
-    const ppm = (512 * Math.pow(2, map.getZoom())) / (EARTH * Math.cos((lat * Math.PI) / 180));
-    return { x: p.x, y: p.y - meters * ppm * Math.cos((map.getPitch() * Math.PI) / 180) };
-  }
-
-  function placeLabels() {
-    if (!model || !map) return;
-    const z = map.getZoom(), cw = map.getContainer().clientWidth, ch = map.getContainer().clientHeight, placed = [];
-    const [kx, ky] = kxy();
-    for (const l of labels) {
-      let show = z >= l.minZoom && !(ctxMode === "off" && l.kind !== "plat");
-      if (show && selLevel !== null && l.kind === "plat" && Math.abs(l.lvl - selLevel) > 0.1) show = false;
-      if (show && l.kind === "plat" && ctxMode === "full" && l.lvl < 0) show = false; // unter dem vollen Boden nicht sichtbar
-      let pt = null;
-      if (show) {
-        const meters = l.kind === "plat" ? levelZ(l.lvl) + l.lift : levelZ(0) + l.lift;
-        pt = screen(l.lon, l.lat, meters);
-        if (pt.x < -80 || pt.x > cw + 80 || pt.y < -30 || pt.y > ch + 30) show = false;
-      }
-      if (show) {
-        const w = l.w + 8, h = l.h + 4, r = [pt.x - w / 2, pt.y - h / 2, pt.x + w / 2, pt.y + h / 2];
-        if (placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) show = false;
-        else placed.push(r);
-      }
-      if (!show) { l.node.style.display = "none"; continue; }
-      let angle = 0;
-      if (l.bearing !== undefined) {
-        const b = (l.bearing * Math.PI) / 180, a = screen(l.lon, l.lat, levelZ(0) + l.lift), c = screen(l.lon + (Math.sin(b) * 12) / kx, l.lat + (Math.cos(b) * 12) / ky, levelZ(0) + l.lift);
-        angle = (Math.atan2(c.y - a.y, c.x - a.x) * 180) / Math.PI;
-        if (angle > 90) angle -= 180;
-        if (angle < -90) angle += 180;
-      }
-      l.node.style.display = "";
-      l.node.style.transform = `translate(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px) translate(-50%, -50%) rotate(${angle.toFixed(1)}deg)`;
-    }
-  }
-
-  // ---- Oberflaeche ----
-  const platformText = (p) => `${MODE_NAME[p.mode] || "Bahnsteig"} · ${p.label} (Ebene ${fmtLevel(p.level)})`;
-
-  function renderWay() {
-    const box = $("way");
-    box.replaceChildren();
-    const from = $("from").value, to = $("to").value;
-    const path = model.paths.find((p) => p.from === from && p.to === to);
-    map.setFilter("pick", ["in", ["get", "p"], ["literal", [from, to]]]);
-    if (from === to) { box.append(el("p", "Bitte zwei verschiedene Bahnsteige wählen.", "src")); showPath(null); return; }
-    if (!path) { box.append(el("p", "Für diesen Umstieg gibt es keine Daten.", "src")); showPath(null); return; }
-    const levels = path.steps ? new Set(path.steps.flatMap((s) => [s.a, s.b])).size : 0;
-    const sum = el("div", undefined, "sum");
-    sum.append(el("b", mmss(path.s)), el("span", `${path.m} m${levels > 1 ? ` · ${levels} Ebenen` : ""}`));
-    box.append(sum, el("p", path.src === "graph" ? "Auf dem Wegenetz aus OpenStreetMap berechnet." : "Geschätzt (Luftlinie): in den Kartendaten fehlt ein durchgehender Weg.", "src"));
-    if (path.steps) {
-      const ol = el("ol");
-      for (const s of path.steps) {
-        const li = el("li");
-        const up = s.b > s.a;
-        const text = { walk: `${s.m} m gehen`, stairs: `Treppe ${up ? "hinauf" : "hinunter"}`, escalator: `Rolltreppe ${up ? "hinauf" : "hinunter"}`, lift: `Aufzug ${up ? "hinauf" : "hinunter"}` }[s.t] || s.t;
-        const icon = { walk: "→", stairs: up ? "▲" : "▼", escalator: up ? "▲" : "▼", lift: "↕" }[s.t] || "•";
-        li.append(el("i", icon), el("span", text), el("span", s.t === "walk" ? "" : `Ebene ${fmtLevel(s.a)} → ${fmtLevel(s.b)}`));
-        ol.append(li);
-      }
-      box.append(ol);
-    }
-    showPath(path);
-    fitPath(path);
-  }
-
-  // Kamera auf den gewaehlten Umstieg (sonst auf den ganzen Bahnhof)
-  function fitPath(path) {
-    const pts = path && path.g && path.g.length ? path.g : null;
-    const [w, s, e, n] = pts ? pts.reduce((r, p) => [Math.min(r[0], p[0]), Math.min(r[1], p[1]), Math.max(r[2], p[0]), Math.max(r[3], p[1])], [180, 90, -180, -90]) : bbox();
-    const [kx, ky] = kxy(), pad = pts ? 22 : 0; // Meter Luft um den Weg
-    map.fitBounds([[w - pad / kx, s - pad / ky], [e + pad / kx, n + pad / ky]], { padding: { top: 90, bottom: 90, left: 80, right: 80 }, pitch: 58, bearing: -28, maxZoom: 18.1, duration: reduced ? 0 : 900 });
-  }
-
-  function fillSelects() {
-    const sorted = [...model.platforms].sort((a, b) => (MODE_ORDER[a.mode] ?? 9) - (MODE_ORDER[b.mode] ?? 9) || a.level - b.level || a.label.localeCompare(b.label));
-    for (const id of ["from", "to"]) {
-      const sel = $(id);
-      sel.replaceChildren(...sorted.map((p) => { const o = el("option", platformText(p)); o.value = p.id; return o; }));
-    }
-    // Vorbelegung: der laengste berechnete Weg unter fuenf Minuten (zeigt die Ebenen am besten)
-    const best = model.paths.filter((p) => p.src === "graph" && p.s <= 300).sort((a, b) => b.s - a.s)[0];
-    if (best) { $("from").value = best.from; $("to").value = best.to; }
-    else if (sorted.length > 1) { $("from").value = sorted[0].id; $("to").value = sorted[1].id; }
-    // Aus dem Planer geoeffnet (?from=&to=): genau dieser Umstieg
-    const known = (id) => model.platforms.some((p) => p.id === id);
-    if (query.get("id") === model.id && known(query.get("from")) && known(query.get("to"))) { $("from").value = query.get("from"); $("to").value = query.get("to"); }
-  }
-
-  function fillLevels() {
-    const box = $("levels");
-    box.replaceChildren();
-    const mk = (label, value) => {
-      const b = el("button", label);
-      b.type = "button";
-      b.setAttribute("aria-pressed", String(selLevel === value));
-      b.addEventListener("click", () => { selLevel = value; for (const c of box.children) c.setAttribute("aria-pressed", String(c === b)); applyFilters(); queueLabels(); });
-      box.append(b);
-    };
-    mk("Alle", null);
-    for (const l of [...model.levels].reverse()) mk(fmtLevel(l), l);
-  }
-
-  async function load(id) {
-    for (const b of $("stations").children) b.setAttribute("aria-selected", String(b.dataset.id === id));
-    $("note").textContent = "Lade …";
-    const [res, cres] = await Promise.all([fetch(`stations/${encodeURIComponent(id)}.json`), fetch(`stations/${encodeURIComponent(id)}.ctx.json`)]);
-    if (!res.ok) { $("note").textContent = "Dieser Bahnhof ist nicht verfügbar."; return; }
-    model = await res.json();
-    ctx = cres.ok ? await cres.json() : null;
-    minL = Math.min(...model.levels);
-    selLevel = null;
-    map.getSource("st").setData(model.features);
-    setContext();
-    applyHeights();
-    applyFilters();
-    fillLevels();
-    fillSelects();
-    renderWay();
-    buildLabels();
-    $("note").textContent = `Kartendaten: OpenStreetMap-Mitwirkende (ODbL). ${model.stats.graph_paths} von ${model.stats.graph_paths + model.stats.estimated_paths} Umstiegen sind auf dem Wegenetz berechnet, der Rest ist geschätzt. Lücken in OpenStreetMap (fehlende Bahnsteige, Treppen oder Aufzüge) erscheinen hier als Lücken.`;
-  }
-
-  async function start() {
-    const index = await (await fetch("stations/index.json")).json();
-    const chips = $("stations");
-    for (const s of index) {
-      const b = el("button", s.name);
-      b.type = "button";
-      b.dataset.id = s.id;
-      b.setAttribute("role", "tab");
-      b.addEventListener("click", () => load(s.id));
-      chips.append(b);
-    }
-    map = new maplibregl.Map({
-      container: "map",
-      style: { version: 8, sources: {}, layers: [{ id: "bg", type: "background", paint: { "background-color": C.ground } }], light: { anchor: "map", position: [1.3, 215, 48], intensity: dark ? 0.55 : 0.45, color: dark ? "#cfd6ff" : "#ffffff" } },
-      center: index[0].center, zoom: 17, pitch: 58, bearing: -28, maxPitch: 80, minZoom: 14, antialias: true,
-      attributionControl: { customAttribution: "© OpenStreetMap-Mitwirkende" },
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(P, 3)); g.setAttribute("normal", new THREE.BufferAttribute(N, 3)); g.setAttribute("color", new THREE.BufferAttribute(K, 3));
+      parts.push(g.toNonIndexed ? (o.geometry.index ? (g.setIndex(o.geometry.index), g.toNonIndexed()) : g) : g);
     });
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
-    map.on("error", (e) => { $("note").textContent = `Kartenfehler: ${(e && e.error && e.error.message) || e.message || e}`; });
-    map.on("render", queueLabels);
-    map.on("load", () => {
-      const empty = { type: "FeatureCollection", features: [] };
-      for (const id of ["st", "path", "dot", "c-slab", "c-road", "c-bld", "c-tree", "c-green", "c-water"]) map.addSource(id, { type: "geojson", data: empty });
-      addLayers();
-      $("gap").addEventListener("input", (e) => { gapIdx = Number(e.target.value); applyHeights(); });
-      for (const b of $("ctx").children) b.addEventListener("click", () => { ctxMode = b.dataset.mode; for (const c of $("ctx").children) c.setAttribute("aria-pressed", String(c === b)); applyCtxMode(); });
-      $("from").addEventListener("change", renderWay);
-      $("to").addEventListener("change", renderWay);
-      const wanted = query.get("id");
-      load(index.some((s) => s.id === wanted) ? wanted : index[0].id);
-    });
+    trainTemplate = { geo: mergeGeometries(parts), length: box.getSize(new THREE.Vector3()).z, mat: std({ vertexColors: true, roughness: 0.45, metalness: 0.35 }) };
+  } catch (e) { trainTemplate = null; }
+}
+
+// Punkt p auf dem naechsten Gleis (gleiche Ebene) zur Bahnsteigmitte: liefert Ankerpunkt und Fahrtrichtung
+function nearestTrack(x, z, level, list = trainTracks) {
+  let best = null;
+  for (const t of list) {
+    if (Math.abs(t.l - level) > 0.6) continue;
+    for (let i = 0; i < t.c.length - 1; i++) {
+      const a = t.c[i], b = t.c[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], len2 = dx * dx + dz * dz;
+      if (len2 < 0.01) continue;
+      const u = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / len2)), px = a[0] + dx * u, pz = a[1] + dz * u, d = Math.hypot(px - x, pz - z);
+      if (!best || d < best.d) best = { d, x: px, z: pz, dx: dx / Math.sqrt(len2), dz: dz / Math.sqrt(len2), y: t.y, tn: t.tn };
+    }
   }
-  start().catch((e) => { $("note").textContent = `Fehler beim Laden: ${e.message}`; });
-  window.addEventListener("error", (e) => { $("note").textContent = `Fehler: ${e.message}`; });
-  window.__station = { get map() { return map; }, set ctxMode(v) { ctxMode = v; applyCtxMode(); }, set level(v) { selLevel = v; applyFilters(); queueLabels(); } }; // fuer Tests
-})();
+  return best && best.d < 22 ? best : null;
+}
+
+function buildTrains() {
+  trainGroup.clear(); trains = [];
+  if (!trainTemplate || !model) return;
+  for (const p of model.platforms) {
+    if (p.mode !== "S") continue;
+    const [x, z] = f.xz(p.lon, p.lat), tr = nearestTrack(x, z, p.level);
+    if (!tr) continue;
+    const root = new THREE.Group(), mesh = new THREE.Mesh(trainTemplate.geo, trainTemplate.mat);
+    mesh.castShadow = renderer.shadowMap.enabled;
+    root.add(mesh); root.rotation.y = Math.atan2(tr.dx, tr.dz); trainGroup.add(root);
+    trains.push({ root, ax: tr.x, az: tr.z, dx: tr.dx, dz: tr.dz, y: tr.y + 0.2, level: levelKeyOf(p.level), phase: G.hash(x, z) * 30 });
+  }
+}
+
+// Fahrplan eines Zuges: 9 s einfahren (Bremsen), 10 s Halt, 9 s ausfahren, 8 s leer
+function updateTrains(time) {
+  for (const t of trains) {
+    const c = (time + t.phase) % 36;
+    let off = 0;
+    if (c < 9) off = -170 * Math.pow(1 - c / 9, 2.2);
+    else if (c < 19) off = 0;
+    else if (c < 28) off = 170 * Math.pow((c - 19) / 9, 2.2);
+    else off = 9999;
+    t.root.visible = off < 9000 && (!t.root.userData.hide);
+    t.root.position.set(t.ax + t.dx * off, t.y, t.az + t.dz * off);
+  }
+}
+const levelKeyOf = (l) => model.levels.reduce((b, v) => (Math.abs(v - l) < Math.abs(b - l) ? v : b), model.levels[0]);
+
+// ---------- Weg ----------
+function densify(g) {
+  const out = [];
+  for (let i = 0; i < g.length - 1; i++) {
+    const a = g[i], b = g[i + 1], n = a[2] === b[2] ? 1 : 8;
+    for (let j = 0; j < n; j++) out.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n, a[2] + ((b[2] - a[2]) * j) / n]);
+  }
+  out.push(g[g.length - 1]);
+  return out;
+}
+
+function clearPath() {
+  pathGroup.clear(); pathMeshes = null; arrowTexs = []; walker = null; focusMesh = null; pathPts = []; cumH = []; cum3 = []; stepRanges = []; activeLevels = new Set(); curStep = -1;
+}
+
+function buildPath(path, from, to) {
+  clearPath();
+  if (!path || !path.g) { applyLevelFocus(); return; }
+  const raw = densify(path.g);
+  pathPts = raw.map(([lon, lat, l]) => { const [x, z] = f.xz(lon, lat); return [x, l * LH + 0.22, z]; });
+  cumH = [0]; cum3 = [0];
+  for (let i = 1; i < pathPts.length; i++) {
+    const a = pathPts[i - 1], b = pathPts[i], h = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    cumH.push(cumH[i - 1] + h); cum3.push(cum3[i - 1] + Math.hypot(h, b[1] - a[1]));
+  }
+  activeLevels = new Set(raw.map((p) => levelKeyOf(p[2])));
+  // Schritte -> Abschnitte des Weges (gleiche Weglaenge wie path.m, daher ueber die Summe der Meter zuordnen)
+  stepRanges = []; let acc = 0; const sum = (path.steps || []).reduce((s, x) => s + x.m, 0) || 1, H = cumH[cumH.length - 1] || 1;
+  for (const s of path.steps || []) { stepRanges.push([(acc / sum) * H, ((acc + s.m) / sum) * H]); acc += s.m; }
+
+  const mk = (geo, opts) => { const t = T.arrows.clone(); t.needsUpdate = true; arrowTexs.push(t); const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, side: THREE.DoubleSide, fog: false, ...opts })); return m; };
+  const solid = mk(new THREE.BufferGeometry(), {}), ghost = mk(new THREE.BufferGeometry(), { transparent: true, opacity: 0.42, depthTest: false, depthWrite: false });
+  ghost.renderOrder = 10; pathGroup.add(solid, ghost);
+  // Rahmen: hell, etwas breiter und tiefer, damit das Band auf jedem Untergrund steht
+  const casing = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false }));
+  pathGroup.add(casing);
+  pathMeshes = { solid, ghost, casing }; pathW = 0; updatePathWidth(true);
+  focusMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xfff27a, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  focusMesh.renderOrder = 9; focusMesh.visible = false; pathGroup.add(focusMesh);
+
+  // Start und Ziel: Leuchtsaeulen (auch durch Waende sichtbar) und Rahmen am Bahnsteig
+  for (const [id, color] of [[from, C.from], [to, C.to]]) {
+    const p = model.platforms.find((q) => q.id === id);
+    if (!p) continue;
+    const [x, z] = f.xz(p.lon, p.lat), y = p.level * LH + 0.2;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 22, 16, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.4, depthTest: false, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.set(x, y + 11, z); beam.renderOrder = 8;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(1.5, 20, 12), new THREE.MeshBasicMaterial({ color, depthTest: false, fog: false }));
+    ball.position.set(x, y + 22.5, z); ball.renderOrder = 11;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.22, 8, 36).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color, fog: false }));
+    ring.position.set(x, y + 0.1, z);
+    pathGroup.add(beam, ball, ring);
+  }
+  // Wanderer: leuchtende Kugel mit Ring
+  walker = new THREE.Group();
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.95, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, fog: false }));
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(1.7, 0.16, 8, 32).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1f6bff, depthTest: false, transparent: true, opacity: 0.9, fog: false }));
+  orb.renderOrder = halo.renderOrder = 12; orb.position.y = 1.1; halo.position.y = 0.2;
+  walker.add(orb, halo); walker.userData.halo = halo; pathGroup.add(walker);
+  walkD = 0; walkHold = 0;
+  placeWalker(0);
+  applyLevelFocus();
+}
+
+// Das Band waechst mit dem Kamerabstand mit, damit es aus der Ferne (Uebersicht am Handy) nicht zur Haarlinie wird
+let pathMeshes = null, pathW = 0;
+function updatePathWidth(force) {
+  if (!pathMeshes || !pathPts.length) return;
+  const w = Math.max(1.7, Math.min(9, camera.position.distanceTo(controls.target) * 0.012));
+  if (!force && Math.abs(w - pathW) / pathW < 0.15) return;
+  pathW = w;
+  const geo = G.ribbon(pathPts, w, w * 1.15);
+  pathMeshes.solid.geometry.dispose(); pathMeshes.solid.geometry = geo; pathMeshes.ghost.geometry = geo;
+  pathMeshes.casing.geometry.dispose(); pathMeshes.casing.geometry = G.ribbon(pathPts.map((p) => [p[0], p[1] - 0.04, p[2]]), w * 1.5, 1);
+}
+
+function pointAt(d) {
+  const total = cum3[cum3.length - 1];
+  d = Math.max(0, Math.min(total, d));
+  let i = 1;
+  while (i < cum3.length - 1 && cum3[i] < d) i++;
+  const t = (d - cum3[i - 1]) / (cum3[i] - cum3[i - 1] || 1), a = pathPts[i - 1], b = pathPts[i];
+  return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, z: a[2] + (b[2] - a[2]) * t, i, dirx: b[0] - a[0], dirz: b[2] - a[2], h: cumH[i - 1] + (cumH[i] - cumH[i - 1]) * t };
+}
+
+function stepAtH(h) {
+  const k = stepRanges.findIndex(([, e]) => h <= e + 1e-6);
+  return k < 0 ? stepRanges.length - 1 : k;
+}
+
+let lastDir = new THREE.Vector3(1, 0, 0);
+const FOLLOW_DIST = 40, FOLLOW_POL = 0.95; // Rundgang: Abstand und Neigung der Kamera hinter dem Wanderer
+function placeWalker(d) {
+  if (!walker || !pathPts.length) return null;
+  const p = pointAt(d);
+  walker.position.set(p.x, p.y, p.z);
+  if (Math.hypot(p.dirx, p.dirz) > 1e-4) lastDir.set(p.dirx, 0, p.dirz).normalize();
+  const k = stepAtH(p.h);
+  if (k !== curStep) setStep(k);
+  return p;
+}
+
+// ---------- Kamera ----------
+function flyTo(target, dist, az, pol, ms = 900) {
+  const off = camera.position.clone().sub(controls.target), sph = new THREE.Spherical().setFromVector3(off);
+  const to = { az: az ?? sph.theta, pol: pol ?? sph.phi, dist };
+  let d = to.az - sph.theta; d = ((d + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; to.az = sph.theta + d;
+  tween = { t0: performance.now(), ms: reduced ? 0 : ms, from: { target: controls.target.clone(), az: sph.theta, pol: sph.phi, dist: sph.radius }, to: { target: target.clone(), ...to } };
+  if (reduced) tickTween(performance.now());
+}
+
+function tickTween(now) {
+  if (!tween) return;
+  const k = tween.ms ? Math.min(1, (now - tween.t0) / tween.ms) : 1, e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+  controls.target.lerpVectors(tween.from.target, tween.to.target, e);
+  const sph = new THREE.Spherical(tween.from.dist + (tween.to.dist - tween.from.dist) * e, tween.from.pol + (tween.to.pol - tween.from.pol) * e, tween.from.az + (tween.to.az - tween.from.az) * e);
+  camera.position.copy(controls.target).add(tmp.setFromSpherical(sph));
+  if (k >= 1) tween = null;
+}
+
+function frameBox(box, { az, pol = 0.9, pad = 1.35, minDist = 40 } = {}) {
+  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+  const fov = (camera.fov * Math.PI) / 180, aspect = camera.aspect;
+  const need = Math.max(s.x, s.z) * 0.55 / Math.tan((Math.min(fov, 2 * Math.atan(Math.tan(fov / 2) * aspect))) / 2) + s.y * 0.8;
+  const dist = Math.max(minDist, need * pad);
+  if (az === undefined) az = s.x >= s.z ? 0.35 : Math.PI / 2 + 0.35; // quer zur laengeren Ausdehnung schauen
+  flyTo(c, dist, az, pol);
+}
+
+function overview() {
+  follow = false; controls.enablePan = true; syncTourButton();
+  const box = new THREE.Box3();
+  if (pathPts.length) { for (const p of pathPts) box.expandByPoint(tmp.set(p[0], p[1], p[2])); box.expandByVector(new THREE.Vector3(14, 4, 14)); }
+  else if (model) { const [w, s, e, n] = model.bbox || []; const a = f.xz(w, n), b = f.xz(e, s); box.set(new THREE.Vector3(a[0] * 0.5, -8, a[1] * 0.5), new THREE.Vector3(b[0] * 0.5, 8, b[1] * 0.5)); }
+  if (box.isEmpty()) return;
+  frameBox(box, { az: pathPts.length ? principalAz() : undefined, pol: 0.95 });
+}
+// Kamerawinkel quer zur Strecke a -> b (der Weg verlaeuft dann von links nach rechts), um add Bogenmass gedreht fuer den 3D-Eindruck
+function sideAz(a, b, add = 0.5) {
+  const dx = b[0] - a[0], dz = b[2] - a[2], nx = dx >= 0 ? -dz : dz, nz = dx >= 0 ? dx : -dx;
+  return Math.atan2(nx, nz) + add;
+}
+function principalAz() { return sideAz(pathPts[0], pathPts[pathPts.length - 1], 0.45); }
+
+// ---------- Rundgang ----------
+function startTour() {
+  if (!pathPts.length) return;
+  follow = true; controls.enablePan = false; walkD = 0; walkHold = 0; userAt = 0; syncTourButton();
+  const p = pointAt(0), behind = lastDir.clone().multiplyScalar(-1);
+  flyTo(new THREE.Vector3(p.x, p.y, p.z), FOLLOW_DIST, Math.atan2(behind.x, behind.z), FOLLOW_POL, 700);
+  $("sheet").dataset.open = "false";
+}
+function syncTourButton() {
+  $("app").dataset.tour = String(follow);
+  $("tour").setAttribute("aria-pressed", String(follow));
+  $("tour").querySelector("span").textContent = follow ? "Rundgang beenden" : "Rundgang ▶";
+}
+
+function focusStep(k) {
+  if (!pathPts.length || !stepRanges[k]) return;
+  follow = false; controls.enablePan = true; syncTourButton(); setStep(k);
+  const [h0, h1] = stepRanges[k], pts = [];
+  for (let i = 0; i < pathPts.length; i++) if (cumH[i] >= h0 - 0.5 && cumH[i] <= h1 + 0.5) pts.push(pathPts[i]);
+  const box = new THREE.Box3();
+  for (const p of (pts.length ? pts : pathPts)) box.expandByPoint(tmp.set(p[0], p[1], p[2]));
+  box.expandByVector(new THREE.Vector3(8, 3, 8));
+  const a = pts[0] || pathPts[0], b = pts[pts.length - 1] || a;
+  frameBox(box, { az: sideAz(a, b, 0.6), pol: 0.85, pad: 1.2, minDist: 28 });
+  walkD = cum3[pathPts.indexOf(a)] || 0; walkHold = 1.5;
+  if (focusMesh) {
+    if (pts.length > 1) { focusMesh.geometry.dispose(); focusMesh.geometry = G.ribbon(pts.map((p) => [p[0], p[1] - 0.06, p[2]]), 3.6, 1); focusMesh.visible = true; } else focusMesh.visible = false;
+  }
+  $("sheet").dataset.open = "false";
+}
+
+// ---------- Beschriftung ----------
+function buildLabels() {
+  const box = $("labels"); box.replaceChildren(); labels = [];
+  const add = (node, o) => { box.append(node); labels.push({ node, ...o }); };
+  const from = $("from").value, to = $("to").value;
+  for (const p of model.platforms) {
+    const flag = p.id === from ? "from" : p.id === to ? "to" : "";
+    const n = el("div", undefined, `lbl plat m-${p.mode}${flag ? " flag " + flag : ""}`);
+    if (flag) n.append(el("small", flag === "from" ? "START" : "ZIEL"));
+    n.append(el("span", p.label.split(" · ").pop()));
+    const [x, z] = f.xz(p.lon, p.lat);
+    add(n, { kind: "plat", prio: flag ? -1 : 0, pos: new THREE.Vector3(x, p.level * LH + 3.2, z), lvl: levelKeyOf(p.level) });
+  }
+  for (const e of model.entrances) {
+    const text = e.name || (e.ref && e.ref.length <= 4 ? e.ref : "");
+    if (!text) continue;
+    const n = el("div", undefined, "lbl ent"); n.append(el("i"), el("span", text));
+    const [x, z] = f.xz(e.lon, e.lat);
+    add(n, { kind: "ent", prio: 2, pos: new THREE.Vector3(x, 2, z), lvl: 0, maxDist: 170 });
+  }
+  for (const l of labels) { l.w = l.node.offsetWidth; l.h = l.node.offsetHeight; }
+  labels.sort((a, b) => a.prio - b.prio);
+  queueLabels();
+}
+let labelQueued = false;
+function queueLabels() { labelQueued = true; }
+
+function placeLabels() {
+  labelQueued = false;
+  const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight, placed = [], act = selLevel === "all" ? null : selLevel === "route" ? (activeLevels.size ? activeLevels : null) : new Set([selLevel]);
+  for (const l of labels) {
+    let show = true;
+    if (l.kind === "plat" && act && !act.has(l.lvl) && l.prio > 0) show = false;
+    if (l.kind === "plat" && ctxMode === "full" && l.lvl < 0 && l.prio > 0 && camera.position.y > 0) show = !act || act.has(l.lvl) ? l.prio < 1 : false;
+    if (show && l.kind === "ent" && (ctxMode === "off" || camera.position.distanceTo(l.pos) > l.maxDist)) show = false;
+    let sx = 0, sy = 0;
+    if (show) {
+      tmp.copy(l.pos).project(camera);
+      sx = (tmp.x * 0.5 + 0.5) * w; sy = (-tmp.y * 0.5 + 0.5) * h;
+      if (tmp.z > 1 || sx < -60 || sx > w + 60 || sy < -30 || sy > h + 30) show = false;
+    }
+    if (show) {
+      const ww = l.w + 8, hh = l.h + 4, r = [sx - ww / 2, sy - hh / 2, sx + ww / 2, sy + hh / 2];
+      if (l.prio >= 0 && placed.some((q) => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) show = false; else placed.push(r);
+    }
+    if (!show) { if (l.shown !== false) { l.node.style.display = "none"; l.shown = false; } continue; }
+    l.shown = true; l.node.style.display = "";
+    l.node.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) translate(-50%, -100%)`;
+  }
+}
+
+// ---------- Oberflaeche ----------
+const platformText = (p) => `${MODE_NAME[p.mode] || "Bahnsteig"} · ${p.label} (Ebene ${fmtLevel(p.level)})`;
+const SVG = "http://www.w3.org/2000/svg";
+function icon(t, up) {
+  const s = document.createElementNS(SVG, "svg");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
+  const path = (d, extra) => { const p = document.createElementNS(SVG, "path"); p.setAttribute("d", d); if (extra) for (const [k, v] of Object.entries(extra)) p.setAttribute(k, v); s.append(p); };
+  const flip = up ? "" : "translate(0 24) scale(1 -1)";
+  const g = document.createElementNS(SVG, "g"); g.setAttribute("transform", flip); s.append(g);
+  const add = (d, extra) => { const p = document.createElementNS(SVG, "path"); p.setAttribute("d", d); if (extra) for (const [k, v] of Object.entries(extra)) p.setAttribute(k, v); g.append(p); };
+  if (t === "walk") { s.removeChild(g); path("M4 12h13M12 6l6 6-6 6", { fill: "none", stroke: "currentColor", "stroke-width": "2.6", "stroke-linecap": "round", "stroke-linejoin": "round" }); }
+  else if (t === "stairs") add("M3 20h5v-5h5v-5h5V5h3", { fill: "none", stroke: "currentColor", "stroke-width": "2.4", "stroke-linejoin": "round", "stroke-linecap": "round" });
+  else if (t === "escalator") { add("M3 20h4l9-10h5", { fill: "none", stroke: "currentColor", "stroke-width": "2.4", "stroke-linejoin": "round", "stroke-linecap": "round" }); add("M13 20l6-6", { fill: "none", stroke: "currentColor", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-dasharray": "1 3.4" }); }
+  else { add("M6 3h12v18H6z", { fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linejoin": "round" }); add("M9 12l3-3 3 3", { fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" }); add("M9 17l3-3 3 3", { fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" }); }
+  return s;
+}
+const stepText = (s) => {
+  const up = s.b > s.a;
+  return { walk: `${s.m} m gehen`, stairs: `Treppe ${up ? "hinauf" : "hinunter"}`, escalator: `Rolltreppe ${up ? "hinauf" : "hinunter"}`, lift: `Aufzug ${up ? "hinauf" : "hinunter"}` }[s.t] || s.t;
+};
+
+let curPath = null;
+function setStep(k) {
+  curStep = k;
+  const list = $("way").querySelector("ol");
+  if (list) for (const [i, li] of [...list.children].entries()) { li.dataset.cur = String(i === k); if (i === k && follow) li.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }); }
+  const s = curPath && curPath.steps && curPath.steps[k], b = $("banner");
+  if (!s) { b.hidden = true; return; }
+  b.hidden = false; b.dataset.t = s.t;
+  b.replaceChildren(el("div", undefined, "ico"), el("div", undefined, "txt"));
+  b.firstChild.append(icon(s.t, s.b > s.a));
+  b.lastChild.append(el("b", stepText(s)), el("small", s.t === "walk" ? `Schritt ${k + 1} von ${curPath.steps.length}` : `Ebene ${fmtLevel(s.a)} → ${fmtLevel(s.b)} · Schritt ${k + 1} von ${curPath.steps.length}`));
+}
+
+function renderWay() {
+  const box = $("way"); box.replaceChildren();
+  const from = $("from").value, to = $("to").value;
+  curPath = model.paths.find((p) => p.from === from && p.to === to) || null;
+  $("banner").hidden = true; follow = false; controls.enablePan = true; syncTourButton();
+  if (model.platforms.length < 2) { box.append(el("p", "Für diesen Bahnhof liefert OpenStreetMap keine Bahnsteige, deshalb gibt es hier keinen Umsteigeweg.", "src")); buildPath(null); buildLabels(); overview(); return; }
+  if (from === to) { box.append(el("p", "Bitte zwei verschiedene Bahnsteige wählen.", "src")); buildPath(null); buildLabels(); return; }
+  if (!curPath) { box.append(el("p", "Für diesen Umstieg gibt es keine Daten.", "src")); buildPath(null); buildLabels(); return; }
+  const levels = curPath.steps ? new Set(curPath.steps.flatMap((s) => [s.a, s.b])).size : 0;
+  const sum = el("div", undefined, "sum");
+  sum.append(el("b", mmss(curPath.s)), el("span", `${curPath.m} m${levels > 1 ? ` · ${levels} Ebenen` : ""}`));
+  box.append(sum, el("p", curPath.src === "graph" ? "Auf dem Wegenetz aus OpenStreetMap berechnet." : "Geschätzt (Luftlinie): in den Kartendaten fehlt ein durchgehender Weg.", "src"));
+  if (curPath.steps) {
+    const ol = el("ol");
+    curPath.steps.forEach((s, i) => {
+      const up = s.b > s.a, li = el("li"), btn = el("button"), ic = el("i", undefined, `ic t-${s.t}`);
+      btn.type = "button"; ic.append(icon(s.t, up));
+      btn.append(ic, el("span", stepText(s), "tx"), el("span", s.t === "walk" ? "" : `Ebene ${fmtLevel(s.a)} → ${fmtLevel(s.b)}`, "lv"));
+      btn.addEventListener("click", () => focusStep(i));
+      li.append(btn); ol.append(li);
+    });
+    box.append(ol);
+  }
+  buildPath(curPath, from, to);
+  buildLabels();
+  // Vorgabe: Boden ausblenden, wenn die Route durch einen Tunnel fuehrt oder tief liegt; offene Einschnitte (Graben) sieht man bei vollem Boden
+  if (!ctxTouched) setCtxMode([...activeLevels].some((l) => l < 0 && (tunnelLevels.has(l) || l < -1)) ? "dim" : "full");
+  fillLevels();
+  if (!query.has("noflight")) overview();
+  if (curPath.steps) setStep(0);
+}
+
+function fillSelects() {
+  const sorted = [...model.platforms].sort((a, b) => (MODE_ORDER[a.mode] ?? 9) - (MODE_ORDER[b.mode] ?? 9) || a.level - b.level || a.label.localeCompare(b.label));
+  for (const id of ["from", "to"]) { const sel = $(id); sel.replaceChildren(...sorted.map((p) => { const o = el("option", platformText(p)); o.value = p.id; return o; })); }
+  const best = model.paths.filter((p) => p.src === "graph" && p.s <= 300).sort((a, b) => b.s - a.s)[0];
+  if (best) { $("from").value = best.from; $("to").value = best.to; }
+  else if (sorted.length > 1) { $("from").value = sorted[0].id; $("to").value = sorted[1].id; }
+  const known = (id) => model.platforms.some((p) => p.id === id);
+  if (query.get("id") === model.id && known(query.get("from")) && known(query.get("to"))) { $("from").value = query.get("from"); $("to").value = query.get("to"); }
+}
+
+function fillLevels() {
+  const box = $("levels"); box.replaceChildren();
+  const mk = (label, value) => {
+    const b = el("button", label); b.type = "button"; b.setAttribute("aria-pressed", String(selLevel === value));
+    b.addEventListener("click", () => { selLevel = value; for (const c of box.children) c.setAttribute("aria-pressed", String(c === b)); applyLevelFocus(); });
+    box.append(b);
+  };
+  mk("Route", "route"); mk("Alle", "all");
+  for (const l of [...model.levels].reverse()) mk(fmtLevel(l), l);
+}
+
+async function load(id) {
+  for (const b of $("stations").children) b.setAttribute("aria-selected", String(b.dataset.id === id));
+  $("note").textContent = "Lade …";
+  const [res, cres] = await Promise.all([fetch(`stations/${encodeURIComponent(id)}.json`), fetch(`stations/${encodeURIComponent(id)}.ctx.json`)]);
+  if (!res.ok) { $("note").textContent = "Dieser Bahnhof ist nicht verfügbar."; return; }
+  model = await res.json(); ctx = cres.ok ? await cres.json() : null;
+  f = G.frame(model.center);
+  $("title").textContent = model.name;
+  selLevel = "route"; ctxTouched = false;
+  fillSelects();
+  const st = buildStation();
+  buildContext(st);
+  buildRails();
+  buildTrains();
+  renderWay();
+  $("note").textContent = `Kartendaten: OpenStreetMap-Mitwirkende (ODbL). ${model.stats.graph_paths} von ${model.stats.graph_paths + model.stats.estimated_paths} Umstiegen sind auf dem Wegenetz berechnet, der Rest ist geschätzt. Lücken in OpenStreetMap (fehlende Bahnsteige, Treppen oder Aufzüge) erscheinen hier als Lücken.`;
+}
+
+// ---------- Schleife ----------
+const clock = new THREE.Clock();
+let simTime = 0;
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, clock.getDelta()), now = performance.now();
+  if (!reduced) simTime += dt;
+  updateTrains(still ? 9.5 : simTime);
+  for (const t of arrowTexs) if (!reduced) t.offset.x -= dt * 0.9;
+  if (walker && pathPts.length && !reduced) {
+    const total = cum3[cum3.length - 1];
+    if (walkHold > 0) walkHold -= dt; else { walkD += dt * 12; if (walkD > total + 12) { walkD = 0; walkHold = 0.6; } }
+    const p = placeWalker(Math.min(walkD, total));
+    const pulse = 1 + Math.sin(simTime * 5) * 0.12; walker.userData.halo.scale.setScalar(pulse);
+    if (follow && p) {
+      const goal = tmp.set(p.x, p.y, p.z), delta = goal.clone().sub(controls.target).multiplyScalar(Math.min(1, dt * 5));
+      controls.target.add(delta); camera.position.add(delta);
+      if (now - userAt > 2200) { // sanft hinter den Wanderer drehen, solange niemand die Kamera bewegt
+        const off = camera.position.clone().sub(controls.target), sph = new THREE.Spherical().setFromVector3(off);
+        let want = Math.atan2(-lastDir.x, -lastDir.z) , d = want - sph.theta; d = ((d + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+        sph.theta += d * Math.min(1, dt * 1.2); sph.phi += (FOLLOW_POL - sph.phi) * Math.min(1, dt); sph.radius += (FOLLOW_DIST - sph.radius) * Math.min(1, dt * 0.8);
+        camera.position.copy(controls.target).add(tmp.setFromSpherical(sph));
+      }
+    }
+  }
+  tickTween(now);
+  controls.update();
+  updatePathWidth(false);
+  renderer.render(scene, camera);
+  if ((labelQueued || ++labelFrame % 2 === 0) && model) placeLabels();
+}
+
+async function start() {
+  const index = await (await fetch("stations/index.json")).json();
+  for (const s of index) {
+    const b = el("button", s.name); b.type = "button"; b.dataset.id = s.id; b.setAttribute("role", "tab");
+    b.addEventListener("click", () => load(s.id)); $("stations").append(b);
+  }
+  controls.addEventListener("start", () => { userAt = performance.now(); tween = null; });
+  $("gap").addEventListener("change", (e) => { LH = Number(e.target.value); const st = buildStation(); buildContext(st); setCtxMode(ctxMode); buildRails(); buildTrains(); if (curPath) { buildPath(curPath, $("from").value, $("to").value); buildLabels(); } });
+  for (const b of $("ctx").children) b.addEventListener("click", () => { ctxTouched = true; setCtxMode(b.dataset.mode); });
+  $("from").addEventListener("change", renderWay); $("to").addEventListener("change", renderWay);
+  $("swap").addEventListener("click", () => { const a = $("from").value; $("from").value = $("to").value; $("to").value = a; renderWay(); });
+  $("tour").addEventListener("click", () => (follow ? overview() : startTour()));
+  $("overview").addEventListener("click", overview);
+  $("grab").addEventListener("click", () => { const s = $("sheet"); s.dataset.open = String(s.dataset.open !== "true"); });
+  await loadProps(); // Zug (loadTrain) vorerst abgeschaltet
+  const wanted = query.get("id");
+  await load(index.some((s) => s.id === wanted) ? wanted : index[0].id);
+  resize();
+  if (query.has("t") && walker) { walkD = Number(query.get("t")) * cum3[cum3.length - 1]; placeWalker(walkD); }
+  if (query.get("tour") === "1") startTour();
+  requestAnimationFrame(frame);
+}
+start().catch((e) => { $("note").textContent = `Fehler beim Laden: ${e.message}`; console.error(e); });
+window.addEventListener("error", (e) => { $("note").textContent = `Fehler: ${e.message}`; });
+window.__station = { camera, controls, scene, get model() { return model; }, setStep: focusStep, overview, startTour, setLevel(v) { selLevel = v; applyLevelFocus(); }, setCtx: (m) => { ctxTouched = true; setCtxMode(m); } }; // fuer Tests

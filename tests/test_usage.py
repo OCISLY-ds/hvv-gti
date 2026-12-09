@@ -1,10 +1,10 @@
 import threading
 import unittest
 
-from hvv_gti import collector, usage
-from hvv_gti.client import MAX_CALL_LOG, ApiCall, GtiClient, GtiError
-from hvv_gti.config import Config
-from hvv_gti.influx import InfluxWriter
+from hvv_gti.sammler import collector, usage
+from hvv_gti.gemeinsam.client import MAX_CALL_LOG, ApiCall, GtiClient, GtiError
+from hvv_gti.gemeinsam.config import Config
+from hvv_gti.sammler.influx import InfluxWriter
 
 from .fakes import FakeGti, FakeInflux
 from .test_integration import client_for, departure, gti_responses

@@ -1,0 +1,16 @@
+# Grafana unter /admin/ (deploy/newhost): liest die TimescaleDB mit der Nur-Lese-Rolle hvv_ro
+apiVersion: 1
+datasources:
+  - name: HVV TimescaleDB
+    uid: hvv-pg
+    type: grafana-postgresql-datasource
+    url: timescaledb:5432
+    user: hvv_ro
+    isDefault: true
+    jsonData:
+      database: hvv
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: true
+    secureJsonData:
+      password: $HVV_RO_PASSWORD

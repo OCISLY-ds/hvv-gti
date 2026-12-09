@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f6f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1b1d" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Was sich am HVV Routenplaner geändert hat, Version für Version.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>Änderungen – HVV Routenplaner</title>
+<script>try{var t=localStorage.getItem("hvv.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="route.css">
+</head>
+<body>
+<main class="legal">
+  <p><a href="/">← Zum Routenplaner</a></p>
+  <h1>Änderungen</h1>
+  <!-- Neue Version: oben eintragen und Nummer in index.html anpassen (tests/test_web.py prueft beides) -->
+
+  <h2 id="v0.11.0">0.11.0 · 01.12.2026</h2>
+  <ul>
+    <li>Oben und unten in der Liste: „Frühere Verbindungen“ und „Spätere Verbindungen“ laden weitere Abfahrten nach.</li>
+    <li>Andere Umstiege: Zu einer aufgeklappten Verbindung zeigt der Planer, wie es mit derselben ersten Fahrt und einem Umstieg an einem anderen Halt geht, zum Beispiel RE5 bis Hauptbahnhof statt bis Harburg und dort in die S-Bahn.</li>
+  </ul>
+
+  <h2 id="v0.10.0">0.10.0 · 26.11.2026</h2>
+  <ul>
+    <li>Mehr Benachrichtigungen: Erinnerung 5 Minuten vor der Abfahrt, 2 Minuten vor jedem Umstieg und vor der Ankunft.</li>
+    <li>Verspätung wird schon ab 1 Minute gemeldet (vorher ab 5).</li>
+  </ul>
+
+  <h2 id="v0.9.1">0.9.1 · 25.11.2026</h2>
+  <ul>
+    <li>Der Text zum geteilten Link zeigt die echten Zeiten mit Verspätung, zum Beispiel „21:05 (+2 min)“.</li>
+    <li>Der Standort auf der Routenkarte zoomt weiter heraus.</li>
+  </ul>
+
+  <h2 id="v0.9.0">0.9.0 · 25.11.2026</h2>
+  <ul>
+    <li>Geteilter Link lesbar im Stil des HVV: Start, Ziel, Datum und Uhrzeit stehen im Klartext.</li>
+    <li>Routenkarte zeigt deinen Live-Standort, wenn du ihn freigegeben hast. Die Position bleibt im Browser.</li>
+  </ul>
+
+  <h2 id="v0.8.0">0.8.0 · 25.11.2026</h2>
+  <ul>
+    <li>Verbindungen teilen: Link an Freunde schicken, sie sehen dieselbe Verbindung samt gewählter Abfahrten. Im Link stehen nur Start- und Zielhaltestelle, nie eine Adresse.</li>
+    <li>Bei Verspätung steht unter der Zeit nur noch „+1 min“, ohne die geplante Zeit.</li>
+  </ul>
+
+  <h2 id="v0.7.2">0.7.2 · 25.11.2026</h2>
+  <ul>
+    <li>Reserve beim Umstieg direkt in der Zeile.</li>
+    <li>Pünktlichkeit steht unter den ausgeklappten Haltestellen.</li>
+  </ul>
+
+  <h2 id="v0.7.1">0.7.1 · 25.11.2026</h2>
+  <ul>
+    <li>Ausfallquote nur noch, wenn Ausfälle gemessen wurden.</li>
+    <li>„Zuletzt gesucht“ in normaler Schrift.</li>
+  </ul>
+
+  <h2 id="v0.7.0">0.7.0 · 25.11.2026</h2>
+  <ul>
+    <li>Versionsnummer und Änderungsseite.</li>
+    <li>Link-Vorschau beim Teilen.</li>
+    <li>Handy: breitere Vorschläge, lesbare Filter, schnellere Karten.</li>
+  </ul>
+
+  <h2 id="v0.6.0">0.6.0 · 24.11.2026</h2>
+  <ul>
+    <li>Filter für Verkehrsmittel.</li>
+    <li>Benachrichtigungen für die gemerkte Reise.</li>
+    <li>Als App installierbar, Impressum und Datenschutz.</li>
+  </ul>
+
+  <h2 id="v0.5.0">0.5.0 · 19.11.2026</h2>
+  <ul>
+    <li>Hell- und Dunkelmodus, Pünktlichkeitsfilter, Verspätungsverteilung.</li>
+    <li>Barrierefreier und doppelt so schnell.</li>
+  </ul>
+
+  <h2 id="v0.4.0">0.4.0 · 18.11.2026</h2>
+  <ul>
+    <li>Karte zur Verbindung, Störungsmeldungen nur für betroffene Fahrten.</li>
+  </ul>
+
+  <h2 id="v0.3.0">0.3.0 · 16.11.2026</h2>
+  <ul>
+    <li>Fürs Handy, mit Adressen und Standort.</li>
+    <li>Andere Abfahrt wählen, Reise merken, Aktualisierung alle 30 s.</li>
+  </ul>
+
+  <h2 id="v0.2.0">0.2.0 · 12.11.2026</h2>
+  <ul>
+    <li>Zeitleiste mit Gleisen und Umstiegen.</li>
+  </ul>
+
+  <h2 id="v0.1.0">0.1.0 · 07.11.2026</h2>
+  <ul>
+    <li>Erster Routenplaner mit gemessener Zuverlässigkeit.</li>
+  </ul>
+
+  <nav class="legal-nav" aria-label="Rechtliches"><a href="/">Routenplaner</a><a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a></nav>
+</main>
+</body>
+</html>

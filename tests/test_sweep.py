@@ -1,8 +1,8 @@
 import unittest
 from datetime import datetime, timezone
 
-from hvv_gti.config import MAX_REQUESTS_PER_SECOND, MIN_REQUEST_INTERVAL, Config, SweepStation
-from hvv_gti.sweep import MEASUREMENT, Sweeper, parse_sweep
+from hvv_gti.gemeinsam.config import MAX_REQUESTS_PER_SECOND, MIN_REQUEST_INTERVAL, Config, SweepStation
+from hvv_gti.sammler.sweep import MEASUREMENT, Sweeper, parse_sweep
 
 from .fakes import FakeGti
 from .test_integration import client_for

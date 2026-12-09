@@ -4,8 +4,8 @@ import unittest
 import unittest.mock
 from datetime import datetime, timedelta
 
-from hvv_gti import planner
-from hvv_gti.planner import Planner, is_walk, Reliability, TZ, data_mode, flux_str, line_mode, normalize_route, pick_window
+from hvv_gti.planer import planner
+from hvv_gti.planer.planner import Planner, is_walk, Reliability, TZ, data_mode, flux_str, line_mode, normalize_route, pick_window
 
 from .fakes import FakeGti
 from .test_integration import client_for
@@ -239,27 +239,30 @@ class ReliabilityTests(unittest.TestCase):
         out = Reliability(reader(delays), random.Random(1)).assess(legs, self.when)
         return out, legs[2]["transfer"]
 
-    def test_delay_equal_to_the_planned_buffer_misses_the_connection(self):
-        """HVV-App sagt 3 min Umstieg passt; der Zubringer kommt 3 min zu spaet -> verpasst, bei 2 min Verspaetung noch erreicht."""
+    def test_delay_larger_than_the_planned_buffer_misses_the_connection(self):
+        """HVV-App sagt 3 min Umstieg passt; der Zubringer kommt 4 min zu spaet -> verpasst, bei 3 min (genau die Reserve) noch erreicht."""
         schedule = self.schedule_with_gap(walk_min=0, wait_min=3)
+        late4, _ = self.assess_with_feeder_delay(schedule, 240.0)
         late3, _ = self.assess_with_feeder_delay(schedule, 180.0)
         late2, transfer = self.assess_with_feeder_delay(schedule, 120.0)
-        self.assertEqual(late3["connectionPct"], 0.0)
+        self.assertEqual(late4["connectionPct"], 0.0)
+        self.assertEqual(late3["connectionPct"], 100.0)
         self.assertEqual(late2["connectionPct"], 100.0)
         self.assertEqual(transfer["catchByMin"]["0"], 100.0)
 
-    def test_walk_counts_and_one_minute_slack_tolerates_no_minute_of_delay(self):
-        """2 min Fussweg + 1 min Warten: ein 1 min verspaeteter Zug gilt als verpasst, ein puenktlicher nicht."""
+    def test_walk_counts_and_one_minute_slack_tolerates_one_minute_of_delay(self):
+        """2 min Fussweg + 1 min Warten: ein 1 min verspaeteter Zug wird gerade noch erreicht, bei 2 min ist er verpasst."""
         schedule = self.schedule_with_gap(walk_min=2, wait_min=1)
         self.assertEqual(self.assess_with_feeder_delay(schedule, 0.0)[0]["connectionPct"], 100.0)
-        self.assertEqual(self.assess_with_feeder_delay(schedule, 60.0)[0]["connectionPct"], 0.0)
+        self.assertEqual(self.assess_with_feeder_delay(schedule, 60.0)[0]["connectionPct"], 100.0)
+        self.assertEqual(self.assess_with_feeder_delay(schedule, 120.0)[0]["connectionPct"], 0.0)
 
     def test_min_transfer_time_overrides_a_shorter_planned_gap(self):
-        """Der Regler ersetzt den Fussweg nur, wenn er groesser ist (max, keine Summe); 1 min Zeit reicht dann nie fuer 2 min."""
+        """Der Regler ersetzt den Fussweg nur, wenn er groesser ist (max, keine Summe); 1 min Zeit reicht gerade fuer 1 min, nie fuer 2 min."""
         schedule = self.schedule_with_gap(walk_min=0, wait_min=1)
         out, transfer = self.assess_with_feeder_delay(schedule, 0.0)
         by_min = {int(k): v["connectionPct"] for k, v in out["byMinTransfer"].items()}
-        self.assertEqual((by_min[0], by_min[1], by_min[2]), (100.0, 0.0, 0.0))  # bei T=1 bleibt keine Reserve mehr
+        self.assertEqual((by_min[0], by_min[1], by_min[2]), (100.0, 100.0, 0.0))  # bei T=1 bleibt keine Reserve, puenktlich ist der Anschluss aber erreichbar
         self.assertEqual(transfer["catchByMin"]["0"], 100.0)
         self.assertEqual(transfer["catchByMin"]["3"], 0.0)
 
@@ -329,6 +332,11 @@ class GtiPlannerTests(unittest.TestCase):
             self.assertEqual([l["line"] for l in route["routes"][0]["legs"]], ["S1", None, "S11"])
             sent = [body for path, body, _ in gti.requests if path.endswith("getRoute")][0]
             self.assertEqual((sent["start"]["id"], sent["timeIsDeparture"], sent["realtime"]), ("Master:85950", True, "REALTIME"))
+            self.assertIs(p.route("Master:85950", "Master:2", now_min), route)  # gleiche Suche in derselben Minute: aus dem Zwischenspeicher
+            p.route("Master:85950", "Master:2", now_min, arrive=True)
+            self.assertEqual(len([1 for path, _, _ in gti.requests if path.endswith("getRoute")]), 2)
+            self.assertEqual(len(p.route("Master:85950", "Master:2", now_min, exclude="BU")["routes"]), 1)  # S-Bahn-Verbindung bleibt
+            self.assertEqual(p.route("Master:85950", "Master:2", now_min, exclude="S")["routes"], [])  # ohne S-Bahn gibt es sie nicht mehr
 
 
 ADDRESS_RESULTS = [
@@ -418,8 +426,8 @@ class AlternativesTests(unittest.TestCase):
         with FakeGti(responses=responses) as gti:
             p = Planner(client_for(gti), Reliability(None))
             now = datetime.now(TZ).timestamp()
-            found = p.alternatives("Master:11021", "4", "Osakaallee", now + 10 * 60)["alternatives"]
-            base = now // 60 * 60  # die Tafel rechnet ab der vollen Minute
+            found = p.alternatives("Master:11021", "4", "Osakaallee", now - 20 * 60)["alternatives"]
+            base = now // 60 * 60 - 30 * 60  # die Tafel rechnet ab der vollen Minute, 30 min zurueck
             self.assertEqual([round((a["real"] - base) / 60) for a in found], [26, 64])  # 4 min liegt vor dem fruehesten Zeitpunkt, 44 faellt aus
             self.assertEqual(found[0]["delayMin"], 2)
             p.alternatives("Master:11021", "4", "Osakaallee", now)
@@ -428,11 +436,11 @@ class AlternativesTests(unittest.TestCase):
 
 class RerouteTests(unittest.TestCase):
     NEXT = {
-        "plannedDepartureTime": "2026-11-07T14:10:00.000+0100",
+        "plannedDepartureTime": "2026-11-07T14:20:00.000+0100",
         "plannedArrivalTime": "2026-11-07T14:50:00.000+0100",
         "scheduleElements": [
             {
-                "from": {"name": "Altona", "id": "Master:1", "depTime": {"date": "07.11.2026", "time": "14:10"}},
+                "from": {"name": "Altona", "id": "Master:1", "depTime": {"date": "07.11.2026", "time": "14:20"}},
                 "to": {"name": "Flughafen", "id": "Master:2", "arrTime": {"date": "07.11.2026", "time": "14:50"}, "arrDelay": 60},
                 "line": {"name": "S11", "direction": "Flughafen", "type": {"simpleType": "TRAIN"}},
             }
@@ -463,6 +471,79 @@ class RerouteTests(unittest.TestCase):
             self.assertGreaterEqual(datetime.strptime(asked[1]["time"]["time"], "%H:%M").hour * 60 + datetime.strptime(asked[1]["time"]["time"], "%H:%M").minute, 14 * 60 + 17)  # nach Ankunft 14:15 + 2 min
             with self.assertRaises(LookupError):
                 p.reroute([], first, planned + 3600, {"id": "Master:2", "type": "STATION"}, False)
+
+    def test_rest_that_leaves_before_the_new_arrival_is_rejected(self):
+        first = normalize_route(SCHEDULE)[0]
+        later = json.loads(json.dumps(SCHEDULE["scheduleElements"][0]))
+        later["from"]["depTime"]["time"], later["to"]["arrTime"]["time"] = "13:43", "14:15"
+        ride_schedule = {"scheduleElements": [later], "plannedDepartureTime": "2026-11-07T13:43:00.000+0100"}
+        early = json.loads(json.dumps(self.NEXT))
+        early["scheduleElements"][0]["from"]["depTime"]["time"] = "14:10"  # faehrt vor der Ankunft (14:15) ab
+        with FakeGti(responses={"getRoute": lambda body: {"returnCode": "OK", "realtimeSchedules": [ride_schedule if body["start"]["id"] == "Master:85950" else early]}}) as gti:
+            p = Planner(client_for(gti), Reliability(None))
+            with self.assertRaises(LookupError):
+                p.reroute([], first, datetime(2026, 11, 7, 13, 43, tzinfo=TZ).timestamp(), {"id": "Master:2", "type": "STATION"}, True)
+
+
+class VariantsTests(unittest.TestCase):
+    """RE5 Stade -> Harburg (S3 weiter) oder Hbf (S21 weiter): dieselbe erste Fahrt, anderer Umstieg."""
+
+    STAMP = lambda self, hhmm: {"date": "07.11.2026", "time": hhmm}
+
+    def ride(self, line, src, dst, dep, arr):
+        return {
+            "from": {"name": src[0], "id": src[1], "depTime": self.STAMP(dep)},
+            "to": {"name": dst[0], "id": dst[1], "arrTime": self.STAMP(arr)},
+            "line": {"name": line, "direction": "Lübeck", "dlid": f"de:hvv:{line}:", "type": {"simpleType": "TRAIN"}},
+            "serviceId": 7,
+        }
+
+    def setUp(self):
+        self.stade, self.harburg, self.hbf, self.berge = ("Stade", "Master:1"), ("Harburg", "Master:2"), ("Hamburg Hbf", "Master:3"), ("Bergedorf", "Master:4")
+        first = self.ride("RE5", self.stade, self.harburg, "21:00", "21:40")
+        self.first = normalize_route({"scheduleElements": [first]})[0]
+        stop = lambda who, arr, dep: {"fromStation": {"name": who[0], "id": who[1]}, "depTime": dep and f"2026-11-07T{dep}:00.000+0100", "arrTime": arr and f"2026-11-07T{arr}:00.000+0100"}
+        self.course = {"returnCode": "OK", "courseElements": [
+            {"fromStation": {"name": "Stade", "id": "Master:1"}, "toStation": {"name": "Harburg", "id": "Master:2"}, "depTime": "2026-11-07T21:00:00.000+0100", "arrTime": "2026-11-07T21:40:00.000+0100"},
+            {"fromStation": {"name": "Harburg", "id": "Master:2"}, "toStation": {"name": "Hamburg Hbf", "id": "Master:3"}, "depTime": "2026-11-07T21:42:00.000+0100", "arrTime": "2026-11-07T21:52:00.000+0100"},
+            {"fromStation": {"name": "Hamburg Hbf", "id": "Master:3"}, "toStation": {"name": "Lübeck", "id": "Master:9"}, "depTime": "2026-11-07T21:54:00.000+0100", "arrTime": "2026-11-07T23:30:00.000+0100"},
+        ]}
+        self.onward = {"Master:3": {"scheduleElements": [self.ride("S21", self.hbf, self.berge, "22:00", "22:20")]}}  # 21:52 + Umstieg
+
+    def planner(self, gti):
+        return Planner(client_for(gti), Reliability(None))
+
+    def get_route(self, body):
+        return {"returnCode": "OK", "realtimeSchedules": [self.onward[body["start"]["id"]]]}
+
+    def test_other_transfer_stop_of_the_same_first_ride(self):
+        with FakeGti(responses={"departureCourse": self.course, "getRoute": self.get_route}) as gti:
+            before = datetime(2026, 11, 7, 22, 30, tzinfo=TZ).timestamp()
+            found = self.planner(gti).variants([], self.first, {"id": "Master:4", "type": "STATION"}, before)
+        self.assertEqual(len(found), 1)
+        legs = found[0]["legs"]
+        self.assertEqual([(l["line"], l["to"]["name"]) for l in legs], [("RE5", "Hamburg Hbf"), ("S21", "Bergedorf")])  # Fahrt jetzt bis zum Hbf
+        self.assertEqual((legs[0]["stopCount"], [s["name"] for s in legs[0]["stops"]], legs[0]["durationMin"]), (2, ["Harburg"], 52))
+        self.assertEqual(legs[1]["transfer"]["station"], "Hamburg Hbf")
+
+    def test_alternative_arriving_too_late_is_dropped(self):
+        with FakeGti(responses={"departureCourse": self.course, "getRoute": self.get_route}) as gti:
+            before = datetime(2026, 11, 7, 21, 45, tzinfo=TZ).timestamp()  # Hbf (21:52) liegt nach der Ankunft der Verbindung
+            self.assertEqual(self.planner(gti).variants([], self.first, {"id": "Master:4", "type": "STATION"}, before), [])
+
+    def test_stops_after_midnight_dated_on_the_start_day_roll_over(self):
+        elements = [
+            {"fromStation": {"id": "A"}, "toStation": {"id": "B"}, "depTime": "2026-11-07T23:36:00.000+0100", "arrTime": "2026-11-07T23:58:00.000+0100"},
+            {"fromStation": {"id": "B"}, "toStation": {"id": "C"}, "depTime": "2026-11-07T00:02:00.000+0100", "arrTime": "2026-11-07T00:20:00.000+0100"},
+        ]
+        stops = planner.normalize_course({"courseElements": elements})["stops"]
+        self.assertEqual((round((stops[1]["dep"] - stops[1]["arr"]) / 60), round((stops[2]["arr"] - stops[1]["dep"]) / 60)), (4, 18))
+        self.assertGreater(stops[-1]["arr"], stops[0]["dep"])
+
+    def test_ride_without_line_id_is_rejected(self):
+        with FakeGti(responses={}) as gti:
+            with self.assertRaises(ValueError):
+                self.planner(gti).variants([], {**self.first, "lineId": ""}, "Master:4", 1.0)
 
 
 class WalkAndReverseTests(unittest.TestCase):
@@ -509,7 +590,7 @@ class AccessNoticeTest(unittest.TestCase):
     STOPS = ["Dammtor", "Sternschanze", "Heimfeld", "Neugraben"]
 
     def test_only_stations_where_you_board_or_alight_matter(self):
-        from hvv_gti.planner import notice_applies
+        from hvv_gti.planer.planner import notice_applies
 
         self.assertFalse(notice_applies("Kein barrierefreier Zugang zur S-Bahn in Heimfeld. Bitte nutzen Sie die Buslinie 42.", self.STOPS))
         self.assertTrue(notice_applies("Neugraben: Aufzug zu Gleis 2/3 laengerfristig ausser Betrieb", self.STOPS))
@@ -517,10 +598,21 @@ class AccessNoticeTest(unittest.TestCase):
         self.assertTrue(notice_applies("Bis 22.11. hohes Fahrgastaufkommen erwartet.", self.STOPS))  # keine Barrierefreiheit: unveraendert
         self.assertTrue(notice_applies("Aufzuege im Netz teils gestoert", self.STOPS))  # nennt keinen Halt: im Zweifel zeigen
 
+    def test_stop_notices_need_the_stop_on_the_ride(self):
+        from hvv_gti.planer.planner import notice_applies
+
+        ride = ["Bf. Bergedorf", "Sander Markt", "Lohbrügger Markt", "Bornmühlenweg"]
+        self.assertFalse(notice_applies("Haltestellenverlegung Schulredder", ride))
+        self.assertTrue(notice_applies("Haltestellenverlegung Sander Markt", ride))
+        self.assertTrue(notice_applies("Haltestelle Bergedorf", ride))
+        self.assertTrue(notice_applies("Haltestelle U Dammtor ", self.STOPS))
+        self.assertFalse(notice_applies("Haltestelle U Schlump", self.STOPS))
+        self.assertTrue(notice_applies("Umleitung mit Haltestellenverlegung", ride))  # nennt keinen Halt: im Zweifel zeigen
+
 
 class HistogramTest(unittest.TestCase):
     def test_classes_sum_to_100_and_follow_the_delay(self):
-        from hvv_gti.planner import _histogram
+        from hvv_gti.planer.planner import _histogram
 
         hist = _histogram([-30, 0, 30, 120, 200, 400, 1000])
         self.assertEqual(len(hist), 7)
@@ -660,7 +752,7 @@ class StationMatchTests(unittest.TestCase):
     ]
 
     def match(self, transfer, a, b):
-        from hvv_gti.stationmatch import StationModels
+        from hvv_gti.planer.stationmatch import StationModels
 
         return StationModels(self.INDEX).match(transfer, a, b)
 
@@ -687,7 +779,7 @@ class StationMatchTests(unittest.TestCase):
         self.assertIsNone(self.match({**t, "station": "Harburg", "toStation": "Harburg"}, "R", "S"))
 
     def test_attach_models_marks_only_real_transfers(self):
-        from hvv_gti.stationmatch import StationModels
+        from hvv_gti.planer.stationmatch import StationModels
 
         legs = [
             {"line": "S3", "from": {"name": "A", "platform": ""}, "to": {"name": "Hamburg Hbf", "platform": "Gleis 4 (S-Bahn)"}, "dep": 0, "arr": 600},

@@ -3,10 +3,10 @@ import threading
 import unittest
 from datetime import datetime, timezone
 
-from hvv_gti import collector
-from hvv_gti.client import GtiAuthError, GtiClient, GtiError, GtiPermissionError
-from hvv_gti.config import ROUTES, Config, Route
-from hvv_gti.influx import InfluxError, InfluxWriter
+from hvv_gti.sammler import collector
+from hvv_gti.gemeinsam.client import GtiAuthError, GtiClient, GtiError, GtiPermissionError
+from hvv_gti.gemeinsam.config import ROUTES, Config, Route
+from hvv_gti.sammler.influx import InfluxError, InfluxWriter
 
 from .fakes import FakeGti, FakeInflux
 

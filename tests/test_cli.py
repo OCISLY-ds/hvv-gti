@@ -37,7 +37,7 @@ def run_cli(gti: FakeGti, *argv: str, extra_env: dict | None = None) -> tuple[in
         **(extra_env or {}),
     }
     out, err = io.StringIO(), io.StringIO()
-    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), mock.patch("hvv_gti.config.MIN_REQUEST_INTERVAL", 0.0):  # kein Mindestabstand im Test
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), mock.patch("hvv_gti.gemeinsam.config.MIN_REQUEST_INTERVAL", 0.0):  # kein Mindestabstand im Test
         cwd = os.getcwd()
         os.chdir(tmp)  # kein .env aus dem Projektordner
         try:

@@ -1,11 +1,12 @@
 import gzip
 import json
+import re
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
-from hvv_gti import icons, web
+from hvv_gti.planer import icons, web
 
 
 class FakeClient:
@@ -342,7 +343,7 @@ class PlannerOnlyServerTest(unittest.TestCase):
 
         from .fakes import FakeGti
         from .test_integration import client_for
-        from hvv_gti.planner import Planner, Reliability
+        from hvv_gti.planer.planner import Planner, Reliability
 
         gti = FakeGti(responses={
             "checkName": {"returnCode": "OK", "results": [{"id": "25636", "type": "ADDRESS", "name": "Leuschnerstraße 12", "city": "Hamburg", "combinedName": "Leuschnerstraße 12, Hamburg", "coordinate": {"x": 10.2, "y": 53.49}}]},
@@ -360,6 +361,7 @@ class PlannerOnlyServerTest(unittest.TestCase):
         for name in ("index.html", "live.html", "app.js"):
             (static / name).write_text(name)
         app = web.MapApp(feed, icons.IconStore(Path(tmp.name) / "icons", client), static, Path(tmp.name), Planner(client, Reliability(None)), 100, live=live)
+        self._app = app
         stop = threading.Event()
         httpd = web.QuietServer(("127.0.0.1", 0), type("H", (web.Handler,), {"app": app}))
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -387,6 +389,39 @@ class PlannerOnlyServerTest(unittest.TestCase):
         self.assertEqual(json.loads(body)["places"][0]["type"], "ADDRESS")
         self.assertEqual([path for path, _, _ in gti.requests if "getVehicleMap" in path], [])
 
+    def test_push_endpoints_are_off_without_setup_and_validate_their_input_when_on(self):
+        import time
+        import urllib.error
+        import urllib.request
+
+        from hvv_gti.planer.push import PushWatch
+
+        base, _, _ = self._serve(live=False)
+
+        def call(path, data=None):
+            req = urllib.request.Request(base + path, data=None if data is None else json.dumps(data).encode(), headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as exc:
+                return exc.code, json.loads(exc.read())
+
+        sub = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "BPubKey_-1", "auth": "authKey_-1"}}
+        now = time.time()
+        trip = {"subscription": sub, "from": "Master:1", "to": "Master:2", "key": "1763650000|S5", "dep": now + 600, "arr": now + 3600, "minT": 1}
+        self.assertEqual(call("/api/push/key")[0], 404)
+        self.assertEqual(call("/api/push/watch", trip)[0], 404)
+        self._app.push = PushWatch(Path(self._static_dir) / "push.json", None, lambda *args: None, "PUBLICKEY")
+        self.assertEqual(call("/api/push/key"), (200, {"key": "PUBLICKEY"}))
+        self.assertEqual(call("/api/push/watch", {"subscription": sub})[0], 400)
+        self.assertEqual(call("/api/push/watch", {**trip, "subscription": {**sub, "endpoint": "https://evil.example/x"}})[0], 400)
+        self.assertEqual(self._app.push.watches, {})
+        self.assertEqual(call("/api/push/watch", trip), (200, {"ok": True}))
+        self.assertEqual(list(self._app.push.watches), [sub["endpoint"]])
+        self.assertEqual(call("/api/push/unwatch", {"endpoint": sub["endpoint"]}), (200, {"ok": True}))
+        self.assertEqual(self._app.push.watches, {})
+        self.assertEqual(call("/api/push/other", {})[0], 404)
+
     def test_static_files_are_validated_cached_and_compressed(self):
         import urllib.error
         import urllib.request
@@ -411,6 +446,30 @@ class PlannerOnlyServerTest(unittest.TestCase):
         status, headers, body = fetch("/route.js")  # ohne Accept-Encoding unkomprimiert
         self.assertEqual((status, headers.get("Content-Encoding"), body), (200, None, b"y" * 5000))
         self.assertEqual(fetch("/vendor/lib.js")[1]["Cache-Control"], "public, max-age=86400")
+
+    def test_place_names_are_gzipped_and_map_tiles_cacheable_with_etag(self):
+        import urllib.error
+        import urllib.request
+
+        base, _, _ = self._serve(live=False)
+        data = Path(self._app.data_dir)
+        (data / "places.json").write_text(json.dumps([["Altona", 9.93, 53.55, "s"]] * 300))
+        (data / "hamburg.pmtiles").write_bytes(bytes(range(256)) * 4)
+
+        def fetch(path, **headers):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=5) as r:
+                    return r.status, dict(r.headers), r.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, dict(exc.headers), b""
+
+        status, headers, body = fetch("/tiles/places.json", **{"Accept-Encoding": "gzip"})
+        self.assertEqual((status, headers["Content-Encoding"]), (200, "gzip"))
+        self.assertEqual(json.loads(gzip.decompress(body))[0][0], "Altona")
+        self.assertEqual(fetch("/tiles/places.json", **{"If-None-Match": headers["ETag"]})[0], 304)
+        status, headers, body = fetch("/tiles/hamburg.pmtiles", Range="bytes=4-7")
+        self.assertEqual((status, body, headers["Cache-Control"]), (206, bytes([4, 5, 6, 7]), "public, max-age=86400"))
+        self.assertTrue(headers["ETag"])  # pmtiles.js merkt so, wenn die Kacheldatei neu gebaut wurde
 
     def test_large_api_answers_are_gzipped_only_when_asked_for(self):
         import urllib.request
@@ -455,7 +514,22 @@ class PlannerOnlyServerTest(unittest.TestCase):
         self.assertTrue(model["platforms"] and model["paths"] and model["features"]["features"])
         self.assertEqual(fetch("/stations/../signals.json")[0], 404)  # nicht aus dem Stationsordner heraus
         self.assertEqual(fetch("/stations/nicht-da.json")[0], 404)
-        self.assertEqual(fetch("/station.html")[2], b"station")
+        self.assertEqual(fetch("/station.html")[0], 404)  # 3D-Bahnhoefe abgeschaltet (STATION_FILES)
+
+    def test_start_page_links_imprint_and_privacy_pages_that_exist(self):
+        static = Path(__file__).resolve().parent.parent / "map" / "static"
+        index = (static / "index.html").read_text(encoding="utf-8")
+        for page in ("impressum.html", "datenschutz.html", "changelog.html"):
+            self.assertIn(f'href="{page}"', index)
+            self.assertTrue((static / page).is_file())
+
+    def test_version_on_the_start_page_is_the_newest_changelog_entry_and_not_yet_released(self):
+        static = Path(__file__).resolve().parent.parent / "map" / "static"
+        shown = re.search(r'class="ver">Version (\d+\.\d+\.\d+)<', (static / "index.html").read_text(encoding="utf-8")).group(1)
+        listed = re.findall(r'<h2 id="v([\d.]+)">\1 · ', (static / "changelog.html").read_text(encoding="utf-8"))
+        self.assertEqual(shown, listed[0])
+        self.assertEqual(listed, sorted(listed, key=lambda v: tuple(map(int, v.split("."))), reverse=True))
+        self.assertEqual(shown.split(".")[0], "0")  # 1.0 ist der Release
 
     def test_course_endpoint_returns_every_stop_of_the_trip(self):
         import urllib.parse
@@ -503,6 +577,24 @@ class PlannerOnlyServerTest(unittest.TestCase):
         self.assertEqual(post({"prefix": [], "leg": {"line": "4"}, "planned": 1, "to": "Master:2"}), 400)  # Abschnitt ohne Haltestellen
         self.assertEqual(post({"prefix": [], "leg": {"line": "4", "from": {"id": "Master:1"}, "to": {"id": "Master:2"}}, "planned": 1}), 400)  # ohne Ziel
 
+    def test_variants_endpoint_validates_its_input(self):
+        import urllib.error
+        import urllib.request
+
+        base, _, _ = self._serve(live=False)
+
+        def post(payload):
+            req = urllib.request.Request(base + "/api/variants", data=json.dumps(payload).encode(), method="POST", headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status
+            except urllib.error.HTTPError as exc:
+                return exc.code
+
+        self.assertEqual(post({"prefix": "x", "leg": {}, "to": "Master:2", "before": 1}), 400)
+        self.assertEqual(post({"prefix": [], "leg": {"line": "RE5"}, "to": "Master:2", "before": 1}), 400)  # Fahrt ohne Haltestelle und Linien-ID
+        self.assertEqual(post({"prefix": [], "leg": {"line": "RE5", "lineId": "de:hvv:RE5:", "from": {"id": "Master:1"}, "dep": 1}, "to": "Master:2"}), 400)  # ohne Ankunft
+
     def test_reverse_endpoint_returns_the_address_and_rejects_bad_coordinates(self):
         base, _, _ = self._serve(live=False)
         status, body = self._get(base, "/api/reverse?x=10.2&y=53.49")
@@ -535,7 +627,7 @@ if __name__ == "__main__":
 
 class VersionedIndexTest(unittest.TestCase):
     def test_index_links_get_a_version_so_proxy_caches_cannot_serve_stale_files(self):
-        from hvv_gti.web import _versioned_index
+        from hvv_gti.planer.web import _versioned_index
 
         html = b'<link rel="stylesheet" href="route.css"><script src="route.js"></script><link href="icon.svg">'
         out = _versioned_index(html, "abc123").decode()

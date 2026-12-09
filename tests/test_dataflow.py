@@ -9,11 +9,11 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hvv_gti import migrate
-from hvv_gti.github import GithubError, Releases
-from hvv_gti.influx import InfluxError, line_protocol
-from hvv_gti.lineproto import parse_line
-from hvv_gti.spool import MultiWriter, Shipper, SpoolWriter
+from hvv_gti.gemeinsam import migrate
+from hvv_gti.gemeinsam.github import GithubError, Releases
+from hvv_gti.sammler.influx import InfluxError, line_protocol
+from hvv_gti.gemeinsam.lineproto import parse_line
+from hvv_gti.sammler.spool import MultiWriter, Shipper, SpoolWriter
 
 NS = 1_000_000_000
 
@@ -255,7 +255,7 @@ class AssetTests(unittest.TestCase):
 
 class ConfigTests(unittest.TestCase):
     def test_sinks_and_data_settings_come_from_the_environment(self):
-        from hvv_gti.config import Config
+        from hvv_gti.gemeinsam.config import Config
 
         c = Config.from_env({"HVV_SINKS": "influx, spool", "GITHUB_REPO": "o/r", "GITHUB_TOKEN": "t", "HVV_DB_URL": "postgresql://x", "HVV_SHIP_INTERVAL": "3600"})
         self.assertEqual((c.sinks, c.github_repo, c.ship_interval), (("influx", "spool"), "o/r", 3600.0))
@@ -275,7 +275,7 @@ except ImportError:
 class ImportTests(GithubTestCase):
     def setUp(self):
         super().setUp()
-        from hvv_gti import tsdb
+        from hvv_gti.planer import tsdb
 
         self.conn = psycopg.connect(DSN)
         self.addCleanup(self.conn.close)

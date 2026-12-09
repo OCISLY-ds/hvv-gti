@@ -1,6 +1,6 @@
 import unittest
 
-from hvv_gti.signals import KX, KY, SignalIndex
+from hvv_gti.planer.signals import KX, KY, SignalIndex
 
 X0, Y0 = 10.0, 53.5
 

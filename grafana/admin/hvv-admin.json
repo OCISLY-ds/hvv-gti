@@ -1,0 +1,817 @@
+{
+ "uid": "hvv-admin",
+ "title": "HVV Routenplaner: Nutzung",
+ "tags": [
+  "hvv",
+  "admin"
+ ],
+ "description": "Anonyme Nutzungsstatistik (hvv_gti/webstats.py): nur Zaehler je Stunde bzw. Tag, keine IP, keine Adressen",
+ "schemaVersion": 39,
+ "editable": true,
+ "timezone": "Europe/Berlin",
+ "refresh": "5m",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "templating": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Seitenaufrufe",
+   "description": "Aufrufe der Startseite, ohne Kennung",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select coalesce(sum(n), 0) as \"Aufrufe\" from web_views where page = 'start' and $__timeFilter(time)"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "sum"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Routensuchen",
+   "description": "Suchen nach Verbindungen, auch die aus dem 60-s-Zwischenspeicher",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 6,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select coalesce(sum(n), 0) as \"Suchen\" from web_views where page = 'suche' and $__timeFilter(time)"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "sum"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "HVV-Aufrufe/s im Mittel",
+   "description": "Planer und Sammler zusammen, gemittelt ueber den Zeitraum",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "with c as (select time, n, 'Planer' as src from web_gti where $__timeFilter(time)\n  union all select time, 1, 'Sammler (Pi)' from hvv_api_request where $__timeFilter(time))\nselect sum(n) / extract(epoch from ($__timeTo()::timestamptz - $__timeFrom()::timestamptz)) as \"Aufrufe/s\" from c"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "decimals": 3
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "sum"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "none",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Höchstwert in einer Sekunde",
+   "description": "Meiste GTI-Aufrufe in derselben Sekunde (Planer und Sammler). Ab 2 liegen zwei Aufrufe naeher als 1 s beieinander: die GTI sperrt ab etwa 1/s",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 18,
+    "y": 0,
+    "w": 6,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "with c as (select time, n, 'Planer' as src from web_gti where $__timeFilter(time)\n  union all select time, 1, 'Sammler (Pi)' from hvv_api_request where $__timeFilter(time))\nselect coalesce(max(k), 0) as \"Aufrufe\" from (select date_trunc('second', time), sum(n) as k from c group by 1) s"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 2
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "max"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value"
+   }
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "HVV-Aufrufe pro Sekunde",
+   "description": "Mittel je Zeitfenster. Limit des Planers 0,8/s (orange), die GTI sperrt den gemeinsamen Zugang ab etwa 1/s (rot). Die Aufrufe des Sammlers kommen mit den Datenpaketen vom Pi erst nach einigen Stunden an",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 24,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "with c as (select time, n, 'Planer' as src from web_gti where $__timeFilter(time)\n  union all select time, 1, 'Sammler (Pi)' from hvv_api_request where $__timeFilter(time))\nselect $__timeGroupAlias(time, $__interval), src as metric, sum(n) / ($__interval_ms / 1000.0) as value from c group by 1, 2\nunion all\nselect $__timeGroupAlias(time, $__interval), 'Gesamt' as metric, sum(n) / ($__interval_ms / 1000.0) as value from c group by 1\norder by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "min": 0,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.8
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Gesamt"
+      },
+      "properties": [
+       {
+        "id": "custom.lineWidth",
+        "value": 3
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "purple"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Höchstwert: Aufrufe in derselben Sekunde",
+   "description": "Je Zeitfenster die volle Sekunde mit den meisten Aufrufen (Planer und Sammler zusammen); ab 2 rot",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "with c as (select time, n, 'Planer' as src from web_gti where $__timeFilter(time)\n  union all select time, 1, 'Sammler (Pi)' from hvv_api_request where $__timeFilter(time))\nselect $__timeGroupAlias(t, $__interval), max(k) as \"Aufrufe in 1 s\" from (select date_trunc('second', time) as t, sum(n) as k from c group by 1) s group by 1 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "min": 0,
+     "decimals": 0,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 2
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 80,
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Seitenaufrufe und Suchen je Stunde",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 13,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "select time as \"time\", case page when 'start' then 'Seitenaufrufe' else 'Routensuchen' end as metric, sum(n) as value from web_views where $__timeFilter(time) group by 1, 2 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      },
+      "lineWidth": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Antwortzeit der HVV (Planer, Mittel)",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "select $__timeGroupAlias(time, $__interval), endpoint as metric, sum(latency_ms)::float / sum(n) / 1000 as value from web_gti where $__timeFilter(time) group by 1, 2 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "showPoints": "always"
+     }
+    },
+    "overrides": []
+   }
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "HVV-Aufrufe des Planers nach Endpunkt und Status",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "time_series",
+     "rawQuery": true,
+     "rawSql": "select $__timeGroupAlias(time, $__interval), endpoint || ' ' || status as metric, sum(n) as value from web_gti where $__timeFilter(time) group by 1, 2 order by 1"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "bars",
+      "fillOpacity": 70,
+      "stacking": {
+       "mode": "normal"
+      },
+      "lineWidth": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "geomap",
+   "title": "Heatmap der gesuchten Routen",
+   "description": "Wie oft die Fahrten der jeweils besten Verbindung durch ein Feld von rund 200 m fuehren (Gleis- bzw. Strassenverlauf). Fusswege zaehlen nicht, sie enden an Adressen. Karte: HVV-Karte (aus dem Routenplaner) oder OpenStreetMap, umschaltbar ueber die Ebenensteuerung",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 14,
+    "h": 15
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select gy * 0.002 as latitude, gx * 0.003 as longitude, sum(n) as n from web_cells where day >= ($__timeFrom()::timestamptz at time zone 'Europe/Berlin')::date and day <= ($__timeTo()::timestamptz at time zone 'Europe/Berlin')::date group by gx, gy"
+    }
+   ],
+   "options": {
+    "view": {
+     "id": "coords",
+     "lat": 53.56,
+     "lon": 10.0,
+     "zoom": 11
+    },
+    "controls": {
+     "showZoom": true,
+     "mouseWheelZoom": true,
+     "showAttribution": true,
+     "showLayercontrol": true
+    },
+    "basemap": {
+     "type": "osm-standard",
+     "name": "OpenStreetMap"
+    },
+    "layers": [
+     {
+      "type": "xyz",
+      "name": "HVV-Karte (wie im Routenplaner)",
+      "config": {
+       "url": "/tiles/r/{z}/{x}/{y}.png?v=2",
+       "attribution": "© OpenStreetMap-Mitwirkende"
+      },
+      "opacity": 1,
+      "tooltip": false
+     },
+     {
+      "type": "heatmap",
+      "name": "Routen",
+      "config": {
+       "blur": 10,
+       "radius": 5,
+       "weight": {
+        "field": "n",
+        "fixed": 1,
+        "min": 0,
+        "max": 1
+       }
+      },
+      "location": {
+       "mode": "coords",
+       "latitude": "latitude",
+       "longitude": "longitude"
+      },
+      "tooltip": true
+     }
+    ],
+    "tooltip": {
+     "mode": "details"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "table",
+   "title": "Häufigste Strecken",
+   "description": "Einstieg der ersten bis Ausstieg der letzten Fahrt der besten Verbindung",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 14,
+    "y": 27,
+    "w": 10,
+    "h": 15
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select from_name as \"Von\", to_name as \"Nach\", sum(n) as \"Suchen\" from web_routes where day >= ($__timeFrom()::timestamptz at time zone 'Europe/Berlin')::date and day <= ($__timeTo()::timestamptz at time zone 'Europe/Berlin')::date group by from_id, to_id, from_name, to_name order by 3 desc limit 100"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "table",
+   "title": "Häufigste Umstiegshaltestellen",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 42,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select max(name) as \"Haltestelle\", sum(n) as \"Umstiege\" from web_stops where role = 'umstieg' and day >= ($__timeFrom()::timestamptz at time zone 'Europe/Berlin')::date and day <= ($__timeTo()::timestamptz at time zone 'Europe/Berlin')::date group by stop_id order by 2 desc limit 50"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "table",
+   "title": "Häufigste Starts",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 42,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select max(name) as \"Haltestelle\", sum(n) as \"Suchen\" from web_stops where role = 'start' and day >= ($__timeFrom()::timestamptz at time zone 'Europe/Berlin')::date and day <= ($__timeTo()::timestamptz at time zone 'Europe/Berlin')::date group by stop_id order by 2 desc limit 50"
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "table",
+   "title": "Häufigste Ziele",
+   "description": "",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 42,
+    "w": 8,
+    "h": 10
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select max(name) as \"Haltestelle\", sum(n) as \"Suchen\" from web_stops where role = 'ziel' and day >= ($__timeFrom()::timestamptz at time zone 'Europe/Berlin')::date and day <= ($__timeTo()::timestamptz at time zone 'Europe/Berlin')::date group by stop_id order by 2 desc limit 50"
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "type": "table",
+   "title": "Belebteste Linien",
+   "description": "Wie oft eine Linie in der besten Verbindung einer Suche vorkommt (je Suche einmal). Gezaehlt wird seit Einfuehrung dieser Auswertung",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "hvv-pg"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 52,
+    "w": 12,
+    "h": 12
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "hvv-pg"
+     },
+     "editorMode": "code",
+     "format": "table",
+     "rawQuery": true,
+     "rawSql": "select '/icon/' || line || '.svg' as \"Logo\", line as \"Linie\", sum(n) as \"Suchen\" from web_lines where day >= ($__timeFrom()::timestamptz at time zone 'Europe/Berlin')::date and day <= ($__timeTo()::timestamptz at time zone 'Europe/Berlin')::date group by line order by 3 desc limit 30"
+    }
+   ],
+   "options": {
+    "cellHeight": "lg",
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "left"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Logo"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "image",
+         "alt": "Linienlogo",
+         "title": "Linienlogo"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 110
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Suchen"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

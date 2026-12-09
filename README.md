@@ -15,6 +15,38 @@ GTI (departureList, getVehicleMap) --> Collector (Docker) --> InfluxDB (Bucket h
 - `docs/live-map-evaluation.md` – Machbarkeit der Live-Karte
 - `tests/` – 118 Tests gegen Fake-Server (`python3 -m unittest discover -s tests -t .`)
 
+## Aufbau: Sammler | Routenplaner | Analyse
+
+| Teil | Python-Code | Dateien außerhalb des Pakets | läuft auf |
+|---|---|---|---|
+| **Sammler** – fragt die GTI ab, schreibt InfluxDB und Spool-Pakete für GitHub | `hvv_gti/sammler/` (collector, network, sweep, trains, announcements, usage, influx, spool) | `docker-compose.yml` (Dienste `hvv-collector`, `hvv-shipper`), `grafana/`, `scripts/migrate_route_tags.py`, `scripts/add_line_logos.py` | Pi |
+| **Routenplaner** – Webserver, Planer, Push, 3D-Bahnhöfe, Einlesen in die TimescaleDB | `hvv_gti/planer/` (web, planner, push, webstats, tsdb, station*, icons, rastertiles, signals, extensions, geometry) | `map/`, `deploy/newhost/`, `scripts/build_stations.py`, `build_models.mjs`, `preview_station.py`, `fetch_signals.py`, `extract_places.py`, `tests/js/` | neue Maschine |
+| **Gemeinsam** – GTI-Client, Konfiguration, Line Protocol, GitHub-Releases, Datentransfer (Export/Import) | `hvv_gti/gemeinsam/` (client, config, dedupe, lineproto, github, migrate) | | beide |
+| **Analyse** – Matplotlib-Auswertungen der Sammler-Daten | `analyse/auswertung.py` | Bilder in `analyse/ausgabe/` (nicht in Git) | wo die TimescaleDB erreichbar ist |
+
+Die Befehle bleiben gleich (`python -m hvv_gti collect`, `serve-map`, `import-github` …), ebenso die Logger-Namen (`hvv_gti.collector` usw.).
+`map/` und `deploy/` sind bewusst nicht verschoben: die laufenden Container binden `map/data` und die Compose-Dateien über diese Pfade ein.
+
+### Analysen selbst laufen lassen
+
+Braucht `pandas`, `matplotlib` und `psycopg` (`pip install pandas matplotlib "psycopg[binary]"`) und liest mit der Nur-Lese-Rolle `hvv_ro`
+(Passwort aus `deploy/newhost/.env` oder Verbindung per `HVV_DSN`). Jede Analyse schreibt ein PNG nach `analyse/ausgabe/`.
+
+```bash
+python3 analyse/auswertung.py --help                       # alle Analysen
+python3 analyse/auswertung.py puenktlichkeit               # Quote < 3 min je S-/U-Bahn-Linie
+python3 analyse/auswertung.py tagesgang --linie S5 S3 U1 --wochentage 1 2 3 4 5
+python3 analyse/auswertung.py heatmap --linie S5 --wert anteil --schwelle 5
+python3 analyse/auswertung.py haltestellen --linie S5 --richtung Stade --top 15
+python3 analyse/auswertung.py verlauf --mode X --top 6 --von 2026-11-15
+python3 analyse/auswertung.py verteilung --linie S5 U3 --stunden 7 9
+python3 analyse/auswertung.py ausfaelle --linie S2 S5 RE5 X35
+```
+
+Filter (alle Analysen): `--linie`, `--von`/`--bis` (Datum, Ortszeit), `--wochentage` (1 = Mo … 7 = So), `--stunden VON BIS`, `--top`, `--min-n`,
+`--out`, `--dpi`; für Halt-Analysen zusätzlich `--mode` (S U X R B F), `--richtung`, `--station`, `--kind`, `--schwelle` (Minuten, ab denen ein
+Halt als verspätet gilt). `tagesgang` kennt `--wert mittel|perzentil` und `--perzentil`, `heatmap` `--wert mittel|anteil`.
+
 Branches: `main` = stabiler Stand, `dev` = Entwicklung.
 
 ## Einrichtung
@@ -48,7 +80,7 @@ python3 -m hvv_gti collect --dry-run --once           # gibt nur Line Protocol a
 
 Zum ersten echten Lauf (Stationsauflösung, Linienname `S5` und Tags `direction`/`origin` sind damit am 19.10.2026 bestätigt):
 
-- Ankünfte: Der Account des Projektinhabers darf keine Ankunftstafeln abfragen (HTTP 403, `ArrivalList not allowed for user`). Deshalb ist `collect_arrivals` in `hvv_gti/config.py` fest auf `False` gesetzt (nicht in der `.env`), und der Collector überspringt Ankünfte bei einem 403 ohnehin von selbst. Es zählen nur Abfahrten.
+- Ankünfte: Der Account des Projektinhabers darf keine Ankunftstafeln abfragen (HTTP 403, `ArrivalList not allowed for user`). Deshalb ist `collect_arrivals` in `hvv_gti/gemeinsam/config.py` fest auf `False` gesetzt (nicht in der `.env`), und der Collector überspringt Ankünfte bei einem 403 ohnehin von selbst. Es zählen nur Abfahrten.
 
 ### 4. Collector starten
 
@@ -65,17 +97,17 @@ Der Container läuft im Host-Netz (`INFLUX_URL=http://localhost:8086`, der Port 
 
 ### X-Busse
 
-Alle X-Linien (Xpressbus, `getVehicleMap`-Typ `XPRESSBUS`, u. a. X3, X22, X30, X35, X80+) werden je Zyklus in einem eigenen Aufruf für das Gebiet `XBUS` in `hvv_gti/config.py` (Hamburg und Umland, wie der Kartenausschnitt) abgefragt und im Format des S-/U-Bahn-Netzes in die Messung `hvv_xbus_stop` geschrieben (Tags `mode=X`, `line`, `station`, `kind`, `direction`; Felder `delay_s`, `actual`). Eine eigene Messung hält die S-/U-Bahn-Dashboards unverändert. Auf der Live-Karte sind die X-Busse standardmäßig dabei (magenta, mit Fahrwegen, Haltestellen ab Zoomstufe 11, deren Namen ab 14, Fahrten wie die Bahnen); ein Schalter „X-Busse anzeigen“ im Panel blendet sie im Browser aus und wieder ein (die Wahl merkt sich der Browser). `serve-map --no-xbus` lässt sie ganz weg. Es gibt noch kein Dashboard für die Messung.
+Alle X-Linien (Xpressbus, `getVehicleMap`-Typ `XPRESSBUS`, u. a. X3, X22, X30, X35, X80+) werden je Zyklus in einem eigenen Aufruf für das Gebiet `XBUS` in `hvv_gti/gemeinsam/config.py` (Hamburg und Umland, wie der Kartenausschnitt) abgefragt und im Format des S-/U-Bahn-Netzes in die Messung `hvv_xbus_stop` geschrieben (Tags `mode=X`, `line`, `station`, `kind`, `direction`; Felder `delay_s`, `actual`). Eine eigene Messung hält die S-/U-Bahn-Dashboards unverändert. Auf der Live-Karte sind die X-Busse standardmäßig dabei (magenta, mit Fahrwegen, Haltestellen ab Zoomstufe 11, deren Namen ab 14, Fahrten wie die Bahnen); ein Schalter „X-Busse anzeigen“ im Panel blendet sie im Browser aus und wieder ein (die Wahl merkt sich der Browser). `serve-map --no-xbus` lässt sie ganz weg. Es gibt noch kein Dashboard für die Messung.
 
-Alle Regionalexpress- und Regionalbahn-Linien (RE1 bis RE8, RE20, RE70 ff., RB31 ff.; `getVehicleMap`-Typ `R_BAHN`, Namen `RE…`/`RB…`) fragt der Collector in einem eigenen Aufruf für das Gebiet `REGIONAL` in `hvv_gti/config.py` ab (Messung `hvv_regional_stop`, Tags wie beim Netz mit `mode=R`, Horizont 900 s). Die Live-Karte zeigt ebenfalls alle RE und RB. Linienfarben der Karte kommen aus den offiziellen Geofox-Icons (`/api/colors`, z. B. S5 hellblau, S7 orange); RE sind rot, RB weiß (die Icons haben dafür keine Farbe). Im Panel der Karte lässt sich jede Kategorie (S-Bahn, U-Bahn, RE, RB, X-Busse, Sonstige) über ein Rechteck mit dem Symbol der Verkehrsart komplett aus- und einblenden, einschließlich Fahrwegen, Haltestellen, Fahrten und Legende; die Linienliste ist nach Kategorien gegliedert, RE und RB sind darin standardmäßig eingeklappt. Der Browser merkt sich die Wahl.
+Alle Regionalexpress- und Regionalbahn-Linien (RE1 bis RE8, RE20, RE70 ff., RB31 ff.; `getVehicleMap`-Typ `R_BAHN`, Namen `RE…`/`RB…`) fragt der Collector in einem eigenen Aufruf für das Gebiet `REGIONAL` in `hvv_gti/gemeinsam/config.py` ab (Messung `hvv_regional_stop`, Tags wie beim Netz mit `mode=R`, Horizont 900 s). Die Live-Karte zeigt ebenfalls alle RE und RB. Linienfarben der Karte kommen aus den offiziellen Geofox-Icons (`/api/colors`, z. B. S5 hellblau, S7 orange); RE sind rot, RB weiß (die Icons haben dafür keine Farbe). Im Panel der Karte lässt sich jede Kategorie (S-Bahn, U-Bahn, RE, RB, X-Busse, Sonstige) über ein Rechteck mit dem Symbol der Verkehrsart komplett aus- und einblenden, einschließlich Fahrwegen, Haltestellen, Fahrten und Legende; die Linienliste ist nach Kategorien gegliedert, RE und RB sind darin standardmäßig eingeklappt. Der Browser merkt sich die Wahl.
 
-Alle Fähren (`getVehicleMap`-Typ `SCHIFF`; live geprüft: Hafenlinien 61, 62, 64, 68, 72, 73 sowie die Elbfähren 5160 Bleckede und 5170 Darchau) fragt der Collector in einem weiteren Aufruf für das Gebiet `FERRY` in `hvv_gti/config.py` ab (Messung `hvv_ferry_stop`, Tags wie beim Netz mit `mode=F`, Horizont 900 s). Nur die Hafenlinien haben Echtzeit; bei den Elbfähren fehlt `delay_s`. Die Live-Karte und der Routenplaner zeigen Fähren noch nicht. Das Dashboard `hvv-faehren` (`grafana/dashboards/hvv-faehren.json`, Aufbau wie das Netz-Dashboard) zeigt Pünktlichkeit und Verspätungen der Fähren. Mit `Config(ferry=None)` wird der Aufruf abgeschaltet.
+Alle Fähren (`getVehicleMap`-Typ `SCHIFF`; live geprüft: Hafenlinien 61, 62, 64, 68, 72, 73 sowie die Elbfähren 5160 Bleckede und 5170 Darchau) fragt der Collector in einem weiteren Aufruf für das Gebiet `FERRY` in `hvv_gti/gemeinsam/config.py` ab (Messung `hvv_ferry_stop`, Tags wie beim Netz mit `mode=F`, Horizont 900 s). Nur die Hafenlinien haben Echtzeit; bei den Elbfähren fehlt `delay_s`. Die Live-Karte und der Routenplaner zeigen Fähren noch nicht. Das Dashboard `hvv-faehren` (`grafana/dashboards/hvv-faehren.json`, Aufbau wie das Netz-Dashboard) zeigt Pünktlichkeit und Verspätungen der Fähren. Mit `Config(ferry=None)` wird der Aufruf abgeschaltet.
 
-Bus 5 (Metrobus Hauptbahnhof/ZOB – Rathausmarkt – Dammtor – Hoheluftbrücke – Niendorf Markt / Burgwedel) wird auf drei Wegen erfasst: (1) als Abfahrtsroute am Rathausmarkt (`ROUTES` in `hvv_gti/config.py`, Route `5` mit den Richtungen „Hauptbahnhof“ und „Niendorf / Burgwedel“, Messung `hvv_stop_event`, gleicher Aufruf wie Bus 4, also kein zusätzlicher Aufruf); das Dashboard *HVV Pünktlichkeit* zeigt sie in der Routenauswahl. (2) Jeder Halt jeder Fahrt in der Messung `hvv_bus_stop` (`BUS5` in `hvv_gti/config.py`: ein `getVehicleMap`-Aufruf je Zyklus, Typ `METROBUS` im engen Gebiet um die Strecke, Linienfilter `lines=("5",)`, Tags wie beim Netz mit `mode=B`, Horizont 900 s); dazu das Dashboard `hvv-bus-5` (`grafana/dashboards/hvv-bus-5.json`). (3) Auf der Live-Karte als Kategorie „Metrobus“ (roter Schalter „B“, Fahrwege, Haltestellen ab Zoom 12,5, Popup mit Halteverlauf): `VehicleFeed` ruft dafür je Kartenabruf zusätzlich `getVehicleMap` für `BUS5` ab (der Typ umfasst alle Metrobusse, im Hauptabruf wären das einige Hundert Fahrten mehr). Mit `Config(bus=None)` bzw. `VehicleFeed(bus=None)` entfällt der Aufruf. Weitere Metrobuslinien ließen sich in `BUS5.lines` ergänzen.
+Bus 5 (Metrobus Hauptbahnhof/ZOB – Rathausmarkt – Dammtor – Hoheluftbrücke – Niendorf Markt / Burgwedel) wird auf drei Wegen erfasst: (1) als Abfahrtsroute am Rathausmarkt (`ROUTES` in `hvv_gti/gemeinsam/config.py`, Route `5` mit den Richtungen „Hauptbahnhof“ und „Niendorf / Burgwedel“, Messung `hvv_stop_event`, gleicher Aufruf wie Bus 4, also kein zusätzlicher Aufruf); das Dashboard *HVV Pünktlichkeit* zeigt sie in der Routenauswahl. (2) Jeder Halt jeder Fahrt in der Messung `hvv_bus_stop` (`BUS5` in `hvv_gti/gemeinsam/config.py`: ein `getVehicleMap`-Aufruf je Zyklus, Typ `METROBUS` im engen Gebiet um die Strecke, Linienfilter `lines=("5",)`, Tags wie beim Netz mit `mode=B`, Horizont 900 s); dazu das Dashboard `hvv-bus-5` (`grafana/dashboards/hvv-bus-5.json`). (3) Auf der Live-Karte als Kategorie „Metrobus“ (roter Schalter „B“, Fahrwege, Haltestellen ab Zoom 12,5, Popup mit Halteverlauf): `VehicleFeed` ruft dafür je Kartenabruf zusätzlich `getVehicleMap` für `BUS5` ab (der Typ umfasst alle Metrobusse, im Hauptabruf wären das einige Hundert Fahrten mehr). Mit `Config(bus=None)` bzw. `VehicleFeed(bus=None)` entfällt der Aufruf. Weitere Metrobuslinien ließen sich in `BUS5.lines` ergänzen.
 
 ### Routenplaner (Startseite von `hvv-map`)
 
-`http://<host>:8090/` ist ein auf das Handy ausgelegter **Routenplaner** ohne Karte (`map/static/index.html`, `route.css`, `route.js`; keine Bibliotheken, Hell-/Dunkelmodus, als Startbildschirm-App installierbar). Start und Ziel können **Haltestellen, Privatadressen, Sehenswürdigkeiten (POI) oder der aktuelle Standort** sein: `/api/places?q=` ruft `checkName` mit dem Suchtyp `UNKNOWN` ab (Haltestellen, Adressen, POI; Antworten werden eine Stunde gemerkt, damit Tippen das GTI-Konto nicht aufbraucht). `/api/route` bekommt Haltestellen als nackte ID und alle anderen Orte als JSON (`type`, `id`, `name`, `city`, `x`, `y`; vom Server geprüft, `parse_place` in `hvv_gti/planner.py`) und reicht sie als vollständiges `SDName` an `getRoute` weiter – nur so wählt die GTI die richtige Hausnummer statt irgendeiner gleichnamigen Straße. Der Fußweg zu und von einer Adresse erscheint als erste bzw. letzte Zeile der Verbindung. „Mein Standort“ (Standortknopf im Startfeld) braucht **HTTPS oder `localhost`**; sonst zeigt die Seite einen Hinweis und man tippt die Adresse ein. Zuletzt gesuchte Orte merkt sich der Browser.
+`http://<host>:8090/` ist ein auf das Handy ausgelegter **Routenplaner** ohne Karte (`map/static/index.html`, `route.css`, `route.js`; keine Bibliotheken, Hell-/Dunkelmodus, als Startbildschirm-App installierbar). Start und Ziel können **Haltestellen, Privatadressen, Sehenswürdigkeiten (POI) oder der aktuelle Standort** sein: `/api/places?q=` ruft `checkName` mit dem Suchtyp `UNKNOWN` ab (Haltestellen, Adressen, POI; Antworten werden eine Stunde gemerkt, damit Tippen das GTI-Konto nicht aufbraucht). `/api/route` bekommt Haltestellen als nackte ID und alle anderen Orte als JSON (`type`, `id`, `name`, `city`, `x`, `y`; vom Server geprüft, `parse_place` in `hvv_gti/planer/planner.py`) und reicht sie als vollständiges `SDName` an `getRoute` weiter – nur so wählt die GTI die richtige Hausnummer statt irgendeiner gleichnamigen Straße. Der Fußweg zu und von einer Adresse erscheint als erste bzw. letzte Zeile der Verbindung. „Mein Standort“ (Standortknopf im Startfeld) braucht **HTTPS oder `localhost`**; sonst zeigt die Seite einen Hinweis und man tippt die Adresse ein. Zuletzt gesuchte Orte merkt sich der Browser. **Push-Nachrichten:** Wer eine Reise merkt und „Bei Umstieg und Verspätung benachrichtigen“ erlaubt, bekommt auch bei geschlossener App eine Nachricht, wenn die Fahrt ausfällt, der Anschluss laut Prognose verpasst wird oder die Ankunft ab 1 min später ist (danach bei 5, 10, … min), außerdem Erinnerungen 5 min vor der Abfahrt, 2 min vor jedem Umstieg bzw. Sitzenbleiben und 2 min vor der Ankunft (nach den Echtzeiten, jede nur einmal; eine schon verpasste Erinnerung kommt nicht nachträglich). Der Browser schickt sein Push-Abo und die Reise an `/api/push/watch`; `hvv_gti/planer/push.py` prüft jede Reise ab einer Stunde vor Abfahrt alle 3 Minuten, ab 15 Minuten vor Abfahrt bis 10 Minuten nach Ankunft jede Minute, mit einem GTI-Aufruf (gleiche Strecke und Abfahrt teilen sich einen) und sendet über `pywebpush`; Abos und Reisen liegen in `data/push.json`, der VAPID-Schlüssel in `data/vapid.pem`. Eingeschaltet wird das mit `HVV_PUSH_CONTACT` (https-Adresse oder `mailto:` als Kontakt für die Push-Dienste; im neuen Host-Compose ist es `PUBLIC_URL`), ohne den Wert gibt es die Push-Routen nicht (404) und die Seite bietet nur die Meldung bei offener Seite an. Auf dem iPhone geht Push erst ab iOS 16.4 und nur, wenn die Seite zum Home-Bildschirm hinzugefügt ist. Mit eigener Abfahrt (andere Fahrt als vorgeschlagen) wird die Reise nicht beobachtet. Der Service Worker `map/static/sw.js` zeigt die Nachrichten an.
 
 Die **Live-Karte ist ausgeschaltet** (keine `getVehicleMap`-Abrufe des Kartenservers, `/api/vehicles`, `/api/tracks`, `/api/journey`, `/api/config`, `/tiles/*` und `live.html` antworten mit 404). Wieder einschalten: `serve-map --live-map` (im `command` von `hvv-map` in `docker-compose.yml`), dann liegt sie unter `/live.html`. Der Collector und seine Messreihen (auch die Netz-Abrufe für die Zuverlässigkeit im Planer) sind davon unberührt.
 
@@ -83,11 +115,11 @@ Die **Live-Karte ist ausgeschaltet** (keine `getVehicleMap`-Abrufe des Kartenser
 
 `hvv-map` (Port 8090, mit `--live-map` unter `http://<pi>:8090/live.html`) zeigt eine Karte von Hamburg und Umland mit den S- und U-Bahn-Gleisen (Linien, die sich eine Strecke teilen, nebeneinander wie auf dem Netzplan) sowie dem RE5 Cuxhaven–Stade–Hamburg (die übrigen Regionalzüge werden ausgefiltert) und den Zügen, deren Position aus den Abschnittszeiten von `getVehicleMap` (inkl. Verspätung) entlang der gelieferten Gleisgeometrie interpoliert wird. Der Server ruft `getVehicleMap` höchstens alle 30 s ab (ein gemeinsamer Cache, egal wie viele Browser offen sind); die Seite fragt `/api/vehicles` alle 10 s ab, um neue Verspätungen früher zu übernehmen, und zeichnet die Züge mit bis zu 60 Bildern pro Sekunde (`requestAnimationFrame`, nur der sichtbare Ausschnitt; wird das Zeichnen teuer, fällt sie auf 30 bzw. 15 fps zurück). Die Züge fahren mit Anfahr- und Bremsrampe (je 20 s), stehen 25 s an jeder Haltestelle (kennt die API die Abfahrt, rollt der Zug 25 s vorher ein) und tragen Logos der Linien (Legende, Zugsymbole, Popup; Klick auf die Legende blendet eine Linie aus). An jedem Zug zeigt ein Pfeil die Fahrtrichtung, darunter läuft ab Zoomstufe 11,5 der Countdown (`m:ss`) bis zum nächsten Halt, ab Zoomstufe 13 steht dessen Name darüber.
 
-**Keine Sprünge:** Die `journeyID` der GTI zählt Fahrten relativ zum Abrufzeitfenster (`Fahrt 0`, `sdIndex 3`) und wechselt von Abruf zu Abruf, teils zwischen hintereinanderfahrenden Zügen; außerdem liefert die GTI manche Fahrten doppelt (gemessen: nur 69 % der IDs blieben beim nächsten Abruf gleich, rund 7 % der Fahrten waren doppelt). Der Server vergibt deshalb eigene Fahrt-IDs (`TripIds` in `hvv_gti/web.py`) aus Linie, Haltepunktpaar und planmäßiger Startzeit (Startzeit minus Verspätung, ändert sich nicht) und blendet Dubletten aus.
+**Keine Sprünge:** Die `journeyID` der GTI zählt Fahrten relativ zum Abrufzeitfenster (`Fahrt 0`, `sdIndex 3`) und wechselt von Abruf zu Abruf, teils zwischen hintereinanderfahrenden Zügen; außerdem liefert die GTI manche Fahrten doppelt (gemessen: nur 69 % der IDs blieben beim nächsten Abruf gleich, rund 7 % der Fahrten waren doppelt). Der Server vergibt deshalb eigene Fahrt-IDs (`TripIds` in `hvv_gti/planer/web.py`) aus Linie, Haltepunktpaar und planmäßiger Startzeit (Startzeit minus Verspätung, ändert sich nicht) und blendet Dubletten aus.
 
-**Geisterfahrten verspäteter Züge (Fehlerbehebung 07.11.2026):** Für einen verspäteten Zug liefert die GTI dieselbe Fahrt zweimal: die echte mit `realtimeDelay` (z. B. 6) und eine Geisterfahrt zur Planzeit mit 0 min; welche zuerst in der Antwort steht, wechselt von Abruf zu Abruf (gemessen an einer S3 mit +6 min am Hauptbahnhof; das waren auch die „7 % Dubletten“). Die Karte nahm die erste und zeigte den Zug deshalb teils pünktlich, der Collector schrieb mal 0, mal die echte Verspätung auf denselben Messpunkt (`hvv_network_stop`, `hvv_regional_stop`, `hvv_train_stop`). `hvv_gti/dedupe.py` behält jetzt von Fahrten mit gemeinsamen Abschnitten die mit der größten Verspätung (Karte, Popup, Collector). Die GTI kennt Verspätungen nur in ganzen Minuten (`realtimeDelay` in Minuten, auch die Tafel liefert nur Vielfache von 60 s) und kein Abfahrtssignal; eine sekundengenaue Quelle gibt es in der GTI und, soweit recherchiert, öffentlich nicht.
+**Geisterfahrten verspäteter Züge (Fehlerbehebung 07.11.2026):** Für einen verspäteten Zug liefert die GTI dieselbe Fahrt zweimal: die echte mit `realtimeDelay` (z. B. 6) und eine Geisterfahrt zur Planzeit mit 0 min; welche zuerst in der Antwort steht, wechselt von Abruf zu Abruf (gemessen an einer S3 mit +6 min am Hauptbahnhof; das waren auch die „7 % Dubletten“). Die Karte nahm die erste und zeigte den Zug deshalb teils pünktlich, der Collector schrieb mal 0, mal die echte Verspätung auf denselben Messpunkt (`hvv_network_stop`, `hvv_regional_stop`, `hvv_train_stop`). `hvv_gti/gemeinsam/dedupe.py` behält jetzt von Fahrten mit gemeinsamen Abschnitten die mit der größten Verspätung (Karte, Popup, Collector). Die GTI kennt Verspätungen nur in ganzen Minuten (`realtimeDelay` in Minuten, auch die Tafel liefert nur Vielfache von 60 s) und kein Abfahrtssignal; eine sekundengenaue Quelle gibt es in der GTI und, soweit recherchiert, öffentlich nicht.
 
-**S5 Dollern – Stade:** Die GTI schneidet die S5 bei Dollern ab (Züge nach Neugraben beginnen dort, Züge nach Stade enden dort). `hvv_gti/extensions.py` ergänzt für die Karte (nur dort, nie in den Messreihen) Stade – Agathenburg – Dollern aus dem Fahrplan der Abfahrtstafeln (Stade ab :36, Agathenburg ab :41, Dollern ab :44; Gegenrichtung 3 + 5 min) mit der Gleisgeometrie aus `map/seed/extensions.json`; die Verspätung kommt vom Nachbarabschnitt. Dafür gibt es einen zusätzlichen kleinen `getVehicleMap`-Abruf (S-Bahn, Gebiet um Stade, ±15 min) je Kartenaktualisierung. Ändert ein neuer Abruf den Fahrplan (z. B. eine Minute mehr Verspätung), springt der Zug nicht: Jeder Zug hat im Browser eine eigene Uhr (`map/static/motion.js`), die so gesetzt wird, dass er genau dort bleibt, wo er gerade zu sehen ist, und den Unterschied danach langsamer (0,3×) oder schneller (bis 2,5×) fahrend aufholt. Die Serverzeit für die Uhr kommt aus dem Feld `server` der Antwort (nicht aus der Zeit des gecachten Abrufs). Tests der Bewegung: `node --test tests/js/motion.test.js`.
+**S5 Dollern – Stade:** Die GTI schneidet die S5 bei Dollern ab (Züge nach Neugraben beginnen dort, Züge nach Stade enden dort). `hvv_gti/planer/extensions.py` ergänzt für die Karte (nur dort, nie in den Messreihen) Stade – Agathenburg – Dollern aus dem Fahrplan der Abfahrtstafeln (Stade ab :36, Agathenburg ab :41, Dollern ab :44; Gegenrichtung 3 + 5 min) mit der Gleisgeometrie aus `map/seed/extensions.json`; die Verspätung kommt vom Nachbarabschnitt. Dafür gibt es einen zusätzlichen kleinen `getVehicleMap`-Abruf (S-Bahn, Gebiet um Stade, ±15 min) je Kartenaktualisierung. Ändert ein neuer Abruf den Fahrplan (z. B. eine Minute mehr Verspätung), springt der Zug nicht: Jeder Zug hat im Browser eine eigene Uhr (`map/static/motion.js`), die so gesetzt wird, dass er genau dort bleibt, wo er gerade zu sehen ist, und den Unterschied danach langsamer (0,3×) oder schneller (bis 2,5×) fahrend aufholt. Die Serverzeit für die Uhr kommt aus dem Feld `server` der Antwort (nicht aus der Zeit des gecachten Abrufs). Tests der Bewegung: `node --test tests/js/motion.test.js`.
 
 **Eigener Standort:** Der Knopf unter dem Zoom-Schalter (MapLibre `GeolocateControl`) zeigt die GPS-Position als blauen Punkt mit Genauigkeitskreis (und Blickrichtung, wenn das Gerät sie liefert), zentriert die Karte darauf (höchstens Zoom 15) und folgt dem Standort, bis man die Karte verschiebt oder einen Zug antippt. Wurde der Zugriff im Browser schon erlaubt, startet die Ortung beim Laden von selbst. Browser erlauben die Standortabfrage nur über **HTTPS oder `localhost`**: über `http://<LAN-IP>:8090` ist der Knopf deaktiviert (z. B. per Reverse Proxy mit TLS oder Tailscale-HTTPS bereitstellen). Test: `node --test tests/js/locate.test.js`.
 
@@ -136,7 +168,7 @@ Das Dashboard **Zuglauf Stade – Hamburg** (Filter *Linie* und *Richtung*) zeig
 
 ## Wie gemessen wird
 
-- Alle 60 s wird `departureList` je Messpunkt abgefragt (9 Aufrufe nacheinander, gruppiert nach Haltestelle und Verkehrsmittel). Danach folgen zwei `getVehicleMap`-Aufrufe (`R_BAHN`, `S_BAHN`) für den Zuglauf und ein weiterer `getVehicleMap`-Aufruf für das ganze S- und U-Bahn-Netz. Die Strecken stehen fest im Code (`ROUTES` in `hvv_gti/config.py`, mit GTI-IDs), nicht in der `.env`.
+- Alle 60 s wird `departureList` je Messpunkt abgefragt (9 Aufrufe nacheinander, gruppiert nach Haltestelle und Verkehrsmittel). Danach folgen zwei `getVehicleMap`-Aufrufe (`R_BAHN`, `S_BAHN`) für den Zuglauf und ein weiterer `getVehicleMap`-Aufruf für das ganze S- und U-Bahn-Netz. Die Strecken stehen fest im Code (`ROUTES` in `hvv_gti/gemeinsam/config.py`, mit GTI-IDs), nicht in der `.env`.
 - Ein Ereignis ist eine Zeile `hvv_stop_event`: Tags `route` (Linie, z. B. `S5`), `line` (genauer, z. B. `S7-SEV`), `station`, `kind` (`departure`/`arrival`), `direction` (Fahrtrichtung der Strecke, z. B. `Neugraben`), `destination` (Ziel laut GTI), `origin`; Felder `delay_s`, `cancelled`, `extra`, `service_id`. Der **Zeitstempel ist die planmäßige Zeit**. Dasselbe Ereignis wird bei jeder Abfrage erneut geschrieben und überschreibt sich damit: gespeichert bleibt **die zuletzt gemeldete Verspätung vor der Fahrt**.
 - **Fehlende Echtzeit:** Meldet die GTI für eine Abfahrt keine Verspätung (`delay` fehlt, das kann bei Bussen vorkommen), fehlt auch das Feld `delay_s`. Solche Fahrten zählen weder als pünktlich noch als verspätet. Das Dashboard weist dafür den **Echtzeit-Anteil** aus. Ausfälle bekommen `delay_s=0`.
 - **Pünktlich** heißt Verspätung unter der Schwelle (Standard 3 Minuten, im Dashboard wählbar). Ausfälle zählen nicht als verspätet, sondern werden getrennt als Ausfallquote ausgewiesen.
@@ -144,7 +176,7 @@ Das Dashboard **Zuglauf Stade – Hamburg** (Filter *Linie* und *Richtung*) zeig
 
 ### Alle S- und U-Bahn-Linien
 
-Je Zyklus fragt der Collector mit **einem** `getVehicleMap`-Aufruf (`vehicleTypes` = `S_BAHN`, `U_BAHN`, Rechteck um Hamburg, `NETWORK` in `hvv_gti/config.py`) das ganze Netz ab, statt Abfahrten für jede der rund 150 Stationen einzeln zu holen. Daraus entsteht je Halt der nächsten 5 Minuten (`horizon_s`) eine Zeile `hvv_network_stop`:
+Je Zyklus fragt der Collector mit **einem** `getVehicleMap`-Aufruf (`vehicleTypes` = `S_BAHN`, `U_BAHN`, Rechteck um Hamburg, `NETWORK` in `hvv_gti/gemeinsam/config.py`) das ganze Netz ab, statt Abfahrten für jede der rund 150 Stationen einzeln zu holen. Daraus entsteht je Halt der nächsten 5 Minuten (`horizon_s`) eine Zeile `hvv_network_stop`:
 
 - Tags `mode` (`S`/`U`), `line` (z. B. `S1`, `U3`), `station`, `kind` (`departure`/`arrival`), `direction` (Fahrtrichtung der Linie). Es gibt bewusst keinen Tag je Fahrt, damit die Zahl der Reihen begrenzt bleibt.
 - Felder `delay_s` (Verspätung in Sekunden, die GTI meldet ganze Minuten; fehlt ohne Echtzeitwert) und `actual` (tatsächliche Zeit als Epoche).
@@ -185,7 +217,7 @@ Stand 20.10.2026 (live gemessen). Messpunkt ist immer die Abfahrt an der genannt
 | X30, Richtung Harburg | Abfahrt Bergedorf | |
 | X30, Richtung Bergedorf | Abfahrt Harburg Rathaus | |
 | 234, Richtung Leuschnerstraße | Abfahrt Bergedorf (alle Fahrten der Linie 234, auch die Kurzfahrten nach S Nettelnburg) | „Leuschnerstraße“ ist in der GTI nur eine Adresse. Die Route von Bergedorf führt mit der 234 bis Lohbrügger Weg und dann 3 Minuten zu Fuß. Die 234 meldet derzeit keine Echtzeit, zählt also über den Echtzeit-Anteil statt über die Pünktlichkeit |
-| 4, Richtung Überseequartier | Abfahrt Rathausmarkt Richtung Osakaallee (Überseequartier) | Hochbahn-Linie 4 (Eidelstedt – Eimsbüttel – Dammtor – Jungfernstieg – Überseequartier). Messpunkt in der Linienmitte, anderer Punkt: `RATHAUSMARKT` in `hvv_gti/config.py` ersetzen |
+| 4, Richtung Überseequartier | Abfahrt Rathausmarkt Richtung Osakaallee (Überseequartier) | Hochbahn-Linie 4 (Eidelstedt – Eimsbüttel – Dammtor – Jungfernstieg – Überseequartier). Messpunkt in der Linienmitte, anderer Punkt: `RATHAUSMARKT` in `hvv_gti/gemeinsam/config.py` ersetzen |
 | 4, Richtung Eidelstedt | Abfahrt Rathausmarkt Richtung Wildacker oder Langenfelder Damm (Kurzfahrt) | |
 | RE5, Richtung Hamburg | Abfahrt Stade Richtung Hamburg (Ziel Hamburg Hbf oder Hamburg-Harburg) | die Züge beginnen in Cuxhaven, die Verspätung enthält also den Abschnitt Cuxhaven–Stade |
 | RE5, Richtung Cuxhaven | Abfahrt Stade Richtung Cuxhaven | |
@@ -208,35 +240,75 @@ der Shipper (`docker compose --profile ship up -d hvv-shipper`) lädt sie alle 6
 der neuen Maschine (`python -m hvv_gti import-github`) liest sie ein. Die Historie kommt einmalig mit `python -m hvv_gti export-history` (Release `data-history`),
 Kartenkacheln, gelernte Gleise und Logos mit `push-assets`/`pull-assets` (Release `assets-map`).
 
-* `hvv_gti/tsdb.py`: Tabellen (Hypertabellen, Kompression ab 45 Tagen), Einlesen per COPY + Upsert (gleicher Punkt überschreibt: Historie und Live-Daten dürfen
+* `hvv_gti/planer/tsdb.py`: Tabellen (Hypertabellen, Kompression ab 45 Tagen), Einlesen per COPY + Upsert (gleicher Punkt überschreibt: Historie und Live-Daten dürfen
   sich überlappen) und `TimescaleReader`, den der Routenplaner statt des Influx-Lesers nutzt, sobald `HVV_DB_URL` gesetzt ist.
 * `deploy/newhost/`: Compose für die neue Maschine (Datenbank mit Nur-Lese-Rolle, Importer, Planer, Cloudflare-Tunnel) und
   **`MIGRATION.md`** mit allen Schritten, Prüfungen, Sicherung und Rückweg.
+* **Admin-Dashboard unter `<PUBLIC_URL>/admin/`** (Grafana, Benutzer `admin`, Passwort `GRAFANA_ADMIN_PASSWORD` in `deploy/newhost/.env`): Eine Weiche
+  (`hvv-proxy`, Caddy, `deploy/newhost/Caddyfile`) nimmt auf `127.0.0.1:8090` den Tunnel an und leitet `/admin/` an Grafana, alles andere an den Planer. Das Dashboard
+  (`grafana/admin/hvv-admin.json`) zeigt Seitenaufrufe, Routensuchen, die GTI-Aufrufe von Planer und Sammler, die häufigsten Strecken, Starts, Ziele und Umstiege und
+  eine Heatmap der Haltestellen. Die Zahlen schreibt `hvv_gti/planer/webstats.py` minütlich mit der Rolle `hvv_web` in `web_views`, `web_gti`, `web_routes` und
+  `web_stops`: **anonym**, nur Zähler je Stunde bzw. Tag, ohne IP, Kennung, Adresse oder Standort (statt der gesuchten Adresse zählt die erste bzw. letzte Haltestelle
+  der besten Verbindung), Löschung nach 365 Tagen.
 * Tests gegen eine echte TimescaleDB: `sudo docker compose --profile dbtest up -d hvv-dbtest`, dann die Tests im Container mit `HVV_TEST_DB` laufen lassen
   (ohne die Variable werden sie übersprungen).
 
 ## Bahnhöfe in 3D (Prototyp)
 
-`/station.html` zeigt große Umsteigebahnhöfe als 3D-Modell: je Ebene eine Höhe (MapLibre `fill-extrusion`), Bahnsteige nach Verkehrsmittel
-gefärbt (S grün, U blau, Regional/Fern rot), Gänge, Gleise, Räume, Treppen als Stufen, Rolltreppen und Aufzüge, dazu der Umsteigeweg zwischen
-zwei Bahnsteigen als leuchtendes Band mit Zeit, Länge und Schritten. Ebene wählen blendet die übrigen gedimmt ein, der Regler zieht die
-Ebenen auseinander.
+`/station.html` zeigt große Umsteigebahnhöfe als 3D-Modell (three.js, `map/static/station.js` und `stationgeo.js`, three.js liegt unter
+`map/static/vendor/three/`): je Ebene eine Höhe, Bahnsteige nach Verkehrsmittel gefärbt (S grün, U blau, Regional/Fern rot) mit gelber Kante, Gänge,
+Räume, echte Treppenstufen, Rolltreppen, Aufzüge und Gleise mit Schotter, Schwellen und Schienen. S-Bahn-Züge (`/models/et490.glb`, ET 490) fahren
+am Bahnsteig ein, halten und fahren aus.
+
+Für das Handy gebaut: Der Umsteigeweg ist ein blaues Band mit Pfeilen, das auch durch Böden hindurch sichtbar bleibt und mit dem Kameraabstand
+mitwächst; Ebenen außerhalb der Route sind fast durchsichtig; Start (grün) und Ziel (rot) sind Leuchtsäulen mit Marke. Der Rundgang (`Rundgang ▶`)
+fliegt hinter einem Wanderer her, ein Banner oben nennt jeden Abschnitt groß (gehen, Treppe, Rolltreppe, Aufzug mit Ebenen), ein Tipp auf einen
+Schritt in der Liste fährt die Kamera dorthin. Ebene wählen blendet die übrigen gedimmt ein, der Regler zieht die Ebenen auseinander. Schatten
+gibt es nur am Rechner (`?shadows=0` schaltet sie ab), `?still` stoppt jede Animation (Screenshots).
+
+Das Zugmodell ist ein Sketchfab-Download (91 MB, ca. 2 Mio. Dreiecke, ein Material, keine Texturen) und wurde mit `gltf-transform` verkleinert
+(Vertices ohne Normalen verschweißt, `meshoptimizer` auf ca. 3 % vereinfacht, quantisiert, Meshopt-komprimiert: 2 MB, ca. 220 000 Dreiecke);
+die Farben (Fahrwerk dunkel, Dach hellgrau, Hülle rot) setzt `station.js` je Vertex nach Höhe und Normale. `map/seed/models/` steht in `.gitignore`:
+die Lizenz des Modells ist ungeklärt, es gehört nicht in ein öffentliches Repo (nur `et490*.glb` ist ausgenommen).
+
+Alles andere an Modellen ist selbst gebaut: `node scripts/build_models.mjs` (ohne Abhängigkeiten) schreibt Bäume (Laub und Nadel, je eine Nah- und eine
+Fernstufe), Laterne, Bank und Ampel als glTF nach `map/seed/models/`. Die Teile sind in Metern gebaut, stehen auf y = 0 und tragen je Rolle ein Material
+(`bark`, `foliage`, `metal`, `wood`, `glow`, …); Farben und Licht setzt `stationgeo.js`, Bäume werden je Instanz getönt, die Fernstufe gilt ab 140 m
+von der Bahnhofsmitte (am Handy ab 90 m). Test: `node --test tests/js/models.test.js`. Brücken, Joche und Dächer entstehen dagegen aus den
+OSM-Daten, nicht aus Modellen.
 
 Die Daten kommen aus OpenStreetMap (Overpass), nicht aus der GTI: `python3 scripts/build_stations.py [--offline] [id ...]` baut
-`map/seed/stations/<id>.json` (Bahnhöfe stehen in `STATIONS` im Skript; Rohdaten liegen in `map/data/osm-cache/`). `hvv_gti/stationmap.py`
+`map/seed/stations/<id>.json` (Bahnhöfe stehen in `STATIONS` im Skript; Rohdaten liegen in `map/data/osm-cache/`). `hvv_gti/planer/stationmap.py`
 klassifiziert die Elemente, baut einen ebenenbewussten Fußwegegraphen (OSM-Knoten + Ebene; Ebenen verbindet nur eine Treppe, Rolltreppe oder ein
 Aufzug) und rechnet mit Dijkstra den Weg zwischen allen Bahnsteigen. `src` am Weg sagt, ob er berechnet (`graph`) oder nur aus der Luftlinie
 geschätzt (`estimated`) ist. Wie gut ein Bahnhof wird, hängt an OSM: fehlende Bahnsteige, Treppen oder Aufzüge sind Lücken im Modell.
 `scripts/preview_station.py` zeichnet ein Modell ohne Browser als PNG zur Kontrolle der Daten.
 
-Die Szene ist ein Diorama in 3D: eine Bodenplatte (Ebene 0) mit Straßen samt Namen, Gebäuden in ihrer Höhe, Bäumen, Grünflächen, Wasser,
-Orten und Eingängen, darunter die Ebenen des Bahnhofs. `Umgebung` blendet die Platte voll, gedämpft (Untergrund bleibt sichtbar) oder ganz aus.
-Die Umgebung kommt aus `hvv_gti/stationctx.py` (`map/seed/stations/<id>.ctx.json`), die Beschriftung sind HTML-Marken, deren Höhe beim
-Projizieren nachgeführt wird. Die Kamera fährt auf den gewählten Umstieg; dunkel/hell folgt dem System.
+Tunnel und offene Strecke sind getrennt: `hvv_gti/planer/stationmap.py` setzt an jedem Gleis `tn`=1 nur nach dem OSM-Tag `tunnel` (`yes`, `culvert`).
+`level` und `layer` sagen das nicht: die Fernbahn im Hauptbahnhof hat `level=-1` ohne Tunnel, sie liegt im Einschnitt unter der Straße. Tunnel
+bekommen eine durchscheinende Röhre und dunkleren Schotter und liegen unter der geschlossenen Bodenplatte; über offenen Gleisen unter
+Straßenhöhe (und ihren Bahnsteigen) schneidet die Platte einen Graben mit Wänden aus (Raster, 6 m). Außerhalb des Ausschnitts zeigt
+`rails` in der `.ctx.json` (aus `scripts/build_stations.py`, Rand 0,004° Nord/Süd und 0,0075° Ost/West) das Bahnnetz: Tunnel als blaues Band in
+ihrer Tiefe (durch den Boden sichtbar), offene Strecke grau auf dem Boden.
 
-Stand: Hauptbahnhof (110 Wege, alle berechnet), Berliner Tor (12 berechnet, 8 geschätzt), Altona (30), Jungfernstieg (2, Bahnsteige ohne
-Gleisnummern), Barmbek (ohne verwertbare Bahnsteige in OSM). Getestet mit Headless-Chromium (Software-WebGL) auf dem Pi, Screenshots dunkel/hell
-und im Handy-Format; Flüssigkeit auf echten Geräten ist unbekannt (die Umgebung hat einige tausend Flächen).
+Hochbahn und Brücken: Gleise in der Luft (nicht im Tunnel, mindestens 1,5 m über dem Boden) bekommen einen Träger mit Brüstung und alle 15 m
+(Viadukt, `bridge=viaduct`: 11 m, tieferer Träger) ein Joch aus Querbalken und zwei Stützen; parallele Gleise teilen sich die Joche. Mit `embankment=yes` entsteht
+stattdessen ein Damm, Bahnsteige in der Luft stehen auf Stützen im 9-m-Raster, Fußgängerbrücken (`bridge=yes`) haben Träger und Geländer, Straßenbrücken
+Träger und Brüstung. `hvv_gti/planer/stationmap.py` setzt dafür `br` (1 Brücke, 2 Viadukt) und `em` (Damm) an Gleisen, Wegen und Bahnsteigen. Die Höhe folgt
+`level`/`layer` mal Ebenenabstand, nicht der echten Brückenhöhe.
+
+Die Umgebung ist ein Diorama: eine Bodenplatte (Ebene 0) mit Straßen (Gehweg, Fahrbahn, Fahrstreifenlinien nach `lanes`, Pfeile nach `turn:lanes` am Wegende),
+Radfahrstreifen und Radwegen (rot; `cycleway=lane|track`, eigene `highway=cycleway`), Gebäuden in ihrer Höhe mit Fenstern (nachts leuchtend) und Dachformen
+nach `roof:shape` (Sattel, Walm, Pult, Pyramide, Kuppel, Tonne; ohne Tag, aber mit `roof:levels`, ein Satteldach; nur bei ungefähr rechteckigem Grundriss,
+sonst flach), Bäumen als Instanzen (OSM-Bäume, Laub und Nadel, plus ein lockerer Bestand in Waldflächen),
+Straßenmöbel aus OSM-Punkten (Laternen, Bänke, Ampeln, Zebrastreifen), Grünflächen und Wasser. `Umgebung` zeigt sie voll,
+gedämpft (Boden weg, Untergrund frei; Vorgabe, wenn die Route unter die Erde führt) oder aus. Sie kommt aus `hvv_gti/planer/stationctx.py`
+(`map/seed/stations/<id>.ctx.json`), die Beschriftung sind HTML-Marken über der Szene; dunkel/hell folgt dem System.
+
+Stand: Hauptbahnhof (110 Wege, alle berechnet), Berliner Tor (12 berechnet, 8 geschätzt), Altona (30), Landungsbrücken (6), Jungfernstieg (2, Bahnsteige ohne
+Gleisnummern); Barmbek, Ohlsdorf und Dammtor sind gebaut, stehen aber nicht in der Auswahl (OSM hat dort keine zwei verwertbaren Bahnsteige). Getestet mit Headless-Chromium (Software-WebGL), Screenshots dunkel/hell und im
+Handy-Format; Flüssigkeit auf echten Geräten ist unbekannt (Szene mit 150 000 bis 900 000 Dreiecken, davon bis zu 220 000 je Zug). Züge fahren nur auf S-Bahn-Gleisen
+(das Modell ist eine S-Bahn), U-Bahn und Fernverkehr haben keine Fahrzeuge.
 
 ## Nutzungsbedingungen
 
@@ -255,7 +327,7 @@ Geprüft:
 
 Nicht geprüft:
 
-- Ankünfte sind mit dem vorhandenen Account nicht erlaubt (HTTP 403). In `getVehicleMap` fehlt für die S5 der Abschnitt Stade – Dollern; die Karte ergänzt ihn aus dem Fahrplan (`hvv_gti/extensions.py`), die Messreihen enthalten dort weiterhin nichts (siehe `docs/live-map-evaluation.md`).
+- Ankünfte sind mit dem vorhandenen Account nicht erlaubt (HTTP 403). In `getVehicleMap` fehlt für die S5 der Abschnitt Stade – Dollern; die Karte ergänzt ihn aus dem Fahrplan (`hvv_gti/planer/extensions.py`), die Messreihen enthalten dort weiterhin nichts (siehe `docs/live-map-evaluation.md`).
 - Die Messungen `hvv_network_stop` und `hvv_api_request` enthalten erst Daten, wenn der Container mit dem neuen Stand läuft; die Last bei vollem Tagesverkehr (viele Fahrten je Aufruf) ist noch nicht gemessen.
 - Darstellung der Panels im Browser (kein Browser vorhanden). Importiert und abgefragt wurde über die Grafana-API. Besonders unsicher: die Stationsnamen statt Zahlen auf den Achsen von *Bildfahrplan* und *Verspätung entlang der Strecke* (Wertzuordnung); die Tabellen *Züge unterwegs* und *Verspätung je Zug und Halt* sind davon unabhängig lesbar.
 
@@ -283,6 +355,6 @@ Ein frischer Host braucht nichts vom ersten Host: Beim Start ohne `map/data/trac
 Selbstaktualisierung per Cron (`*/5 * * * * /opt/hvv-gti/deploy/pull-and-build.sh`): holt den Branch und baut `hvv-map` nur bei neuen Commits neu. Abfahrten, Routen und Stationssuche sind je Client-IP auf 60 Anfragen pro Minute begrenzt (`serve-map --planner-rate`, hinter einem Proxy gilt `X-Forwarded-For`), damit die Karte bei öffentlichem Zugang das gemeinsame GTI-Konto nicht aufbraucht.
 
 
-**Ausfall-Erfassung für alle RE/RB, U-/S-Bahnen und viele Buslinien (`hvv_gti/sweep.py`):** Die Netzabfrage (`getVehicleMap`) kennt keine Ausfälle, nur Abfahrtstafeln (`cancelled`). Deshalb fragt der Collector zusätzlich reihum die Tafeln von 35 Knoten ab (`SWEEP` in `config.py`: Hauptbahnhof, Harburg, Altona, Bergedorf, Dammtor, Elmshorn, Rathaus, Jungfernstieg, Berliner Tor, Barmbek und 25 Bus-Knoten, am 16.11.2026 gemessen rund 190 gleichzeitig verkehrende Buslinien), `HVV_SWEEP_PER_CYCLE` (12) Knoten je Zyklus, ein Aufruf je Knoten. Die Werte stehen in der Messung `hvv_sweep_event` (Schema wie `hvv_stop_event`, aber getrennt, damit die Dashboard-Variable `route` nicht mit hunderten Linien volläuft); der Routenplaner liest Ausfälle aus beiden Messungen. Die GTI kennt über 1400 Buslinien (viele Schul-, Ruf- und Ersatzlinien), alle lassen sich mit Abfahrtstafeln nicht erfassen. **Aufruflimit:** `HVV_MIN_REQUEST_INTERVAL` wird nie unter 1,26 s gesetzt (höchstens 0,8 Aufrufe/s, hart im Client); mit 23 Aufrufen je Zyklus liegt die Gesamtrate bei etwa 0,2 Aufrufen/s. Test: `tests/test_sweep.py`.
+**Ausfall-Erfassung für alle RE/RB, U-/S-Bahnen und viele Buslinien (`hvv_gti/sammler/sweep.py`):** Die Netzabfrage (`getVehicleMap`) kennt keine Ausfälle, nur Abfahrtstafeln (`cancelled`). Deshalb fragt der Collector zusätzlich reihum die Tafeln von 35 Knoten ab (`SWEEP` in `config.py`: Hauptbahnhof, Harburg, Altona, Bergedorf, Dammtor, Elmshorn, Rathaus, Jungfernstieg, Berliner Tor, Barmbek und 25 Bus-Knoten, am 16.11.2026 gemessen rund 190 gleichzeitig verkehrende Buslinien), `HVV_SWEEP_PER_CYCLE` (12) Knoten je Zyklus, ein Aufruf je Knoten. Die Werte stehen in der Messung `hvv_sweep_event` (Schema wie `hvv_stop_event`, aber getrennt, damit die Dashboard-Variable `route` nicht mit hunderten Linien volläuft); der Routenplaner liest Ausfälle aus beiden Messungen. Die GTI kennt über 1400 Buslinien (viele Schul-, Ruf- und Ersatzlinien), alle lassen sich mit Abfahrtstafeln nicht erfassen. **Aufruflimit:** `HVV_MIN_REQUEST_INTERVAL` wird nie unter 1,26 s gesetzt (höchstens 0,8 Aufrufe/s, hart im Client); mit 23 Aufrufen je Zyklus liegt die Gesamtrate bei etwa 0,2 Aufrufen/s. Test: `tests/test_sweep.py`.
 
 **HTTPS für den Routenplaner (`hvv-proxy`, Traefik):** Der Planer ist von außen unter `https://hvv-api.duckdns.org:12035` erreichbar (der externe Port 12035 wurde von der Fritzbox vergeben, intern zeigt die Freigabe auf Pi-Port 12140) (nötig für den Standort-Knopf). Die Fritzbox gibt nur die externen Ports 12140–12159 frei, deshalb holt Traefik das Let's-Encrypt-Zertifikat per DNS-01 über DuckDNS (`DUCKDNS_TOKEN` in `.env`, kein offener Port nötig) und erneuert es selbst. Die Eintrittspunkte `:80`, `:443`, `:12140` und `:12141` sprechen alle TLS, damit es egal ist, auf welchen Pi-Port die Fritzbox 12140/12141 weiterleitet. **In der Fritzbox muss die Freigabe auf Pi-Port 12140 (oder 12141) zeigen, , nicht auf 3000/8090: diese Ports sind unverschlüsseltes Grafana und der Planer ohne TLS. Konfiguration: `deploy/traefik/`, Zertifikatsspeicher `data/traefik/acme.json`. Veröffentlicht wird nur der Planer (`127.0.0.1:8090`). Für Tests auf die Staging-CA von Let's Encrypt kann `caServer: https://acme-staging-v02.api.letsencrypt.org/directory` unter `certificatesResolvers.duckdns.acme` ergänzt werden (und `acme.json` leeren).

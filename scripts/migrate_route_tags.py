@@ -21,8 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from hvv_gti.config import load_dotenv  # noqa: E402
-from hvv_gti.influx import InfluxWriter, line_protocol  # noqa: E402
+from hvv_gti.gemeinsam.config import load_dotenv  # noqa: E402
+from hvv_gti.sammler.influx import InfluxWriter, line_protocol  # noqa: E402
 
 MEASUREMENT = "hvv_stop_event"
 TAGS = ("route", "line", "station", "kind", "direction", "origin")

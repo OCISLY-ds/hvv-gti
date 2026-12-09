@@ -8,7 +8,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const src = fs.readFileSync(path.join(__dirname, "../../map/static/route.js"), "utf8");
-const sandbox = {};
+const sandbox = { URLSearchParams }; // Browser-APIs, die das Test-VM nicht mitbringt
 vm.runInNewContext(src, sandbox);
 const { ageText, dur } = sandbox.HvvRoute;
 
@@ -83,7 +83,7 @@ test("line badges keep their aspect ratio", () => {
 });
 
 test("durations over an hour are written as hours and minutes", () => {
-  assert.deepEqual([0, 5, 59, 60, 81, 121, 125, 180].map(dur), ["0 min", "5 min", "59 min", "1 h", "1 h 21 min", "2 h 1 min", "2 h 5 min", "3 h"]);
+  assert.deepEqual([0, 5, 59, 60, 81, 121, 125, 180].map(dur), ["0 min", "5 min", "59 min", "1h", "1h 21 min", "2h 1 min", "2h 5 min", "3h"]);
 });
 
 test("the cancellation hint appears only when a leg lacks data", () => {
@@ -105,10 +105,12 @@ const trip = (feederDelay, extraNext = {}) => ({
 test("a connection that the forecast says is missed is found with the reason", () => {
   assert.equal(R.findProblem(trip(0), 0), null);
   assert.equal(R.findProblem(trip(2), 0), null); // 3 min Umstieg, 2 min Verspaetung: knapp, aber erreichbar
-  const p = R.findProblem(trip(3), 0);
+  assert.equal(R.findProblem(trip(3), 0), null); // genau so viel Verspaetung wie Reserve: gerade noch erreicht
+  const p = R.findProblem(trip(4), 0);
   assert.deepEqual([p.kind, p.index, p.station], ["missed", 1, "B"]);
-  assert.equal(p.notBefore, T0 + 33 * 60 + 0); // Zubringer 30 + 3 min Verspaetung, ohne Mindestumsteigezeit
-  assert.match(R.reasonText(p, T0 + 53 * 60), /Anschluss S7 in B laut Prognose verpasst \(S5 3 min zu spät, nur 3 min Reserve\)\. Stattdessen: S7 um \d\d:\d\d\./);
+  assert.equal(p.notBefore, T0 + 34 * 60 + 0); // Zubringer 30 + 4 min Verspaetung, ohne Mindestumsteigezeit
+  assert.match(R.reasonText(p, T0 + 53 * 60), /Anschluss S7 in B laut Prognose verpasst \(S5 4 min zu spät, nur 3 min Reserve\)\. Stattdessen: S7 um \d\d:\d\d\./);
+  assert.equal(R.findProblem(trip(0), 3), null); // 0 min Reserve ohne Verspaetung: erreichbar
   assert.equal(R.findProblem(trip(1), 3).kind, "missed"); // gewaehlte Mindest-Umsteigezeit zaehlt mit
   const cancelled = trip(0);
   cancelled.legs[1].cancelled = true;
@@ -123,7 +125,7 @@ test("the trip status follows the journey and warns about problems", () => {
   const riding = R.tripStatus(trip(0), 0, T0 + 10 * 60);
   assert.match(riding.title, /Unterwegs: S5 Richtung Ziel/);
   assert.ok(riding.lines.some((l) => /Aussteigen in B/.test(l)) && riding.lines.some((l) => /Danach: S7 ab B/.test(l)));
-  const late = R.tripStatus(trip(3), 0, T0 + 10 * 60);
+  const late = R.tripStatus(trip(4), 0, T0 + 10 * 60);
   assert.equal(late.level, "bad");
   assert.match(late.lines[0], /Anschluss S7 in B laut Prognose verpasst/);
   assert.equal(R.tripStatus(trip(0), 0, T0 + 100 * 60).level, "done");
@@ -140,4 +142,69 @@ test("a saved trip is found again although the walk to the first stop starts at 
   const later = { plannedDep: T0 + 3 * 60, legs: [walk(3), ride] };  // GTI rechnet den Start des Fussweges je Abfrage neu
   assert.equal(R.routeKey(first), R.routeKey(later));
   assert.notEqual(R.routeKey(first), R.routeKey({ plannedDep: first.plannedDep, legs: [walk(1), leg("S5", "A", "B", 25, 60)] })); // andere Abfahrt = andere Verbindung
+});
+
+const plain = (v) => JSON.parse(JSON.stringify(v)); // Objekte aus dem Test-VM haben eigene Prototypen
+const named = (name, id, city = "Hamburg") => ({ name, id, city });
+test("a shared link is a readable HVV-style query with only stations, chosen departures and filters, never an address", () => {
+  const home = { line: null, from: { name: "Musterstraße 5", x: 10.1, y: 53.6 }, to: { name: "A", id: "Master:A" }, dep: T0 - 8 * 60, arr: T0, walkMin: 8 };
+  const ride = (line, from, to, dep, arr) => { const l = leg(line, from, to, dep, arr); l.from.city = l.to.city = "Hamburg"; return l; };
+  const orig = { legs: [home, ride("S5", "A", "B", -10, 20), ride("S7", "B", "C", 23, 80)] };
+  const r = { plannedDep: T0 - 8 * 60, key: `${T0 - 10 * 60}|S5,S7`, legs: [home, ride("S5", "A", "B", 0, 30), ride("S7", "B", "C", 33, 90)], custom: { orig, picks: [{ index: 2, planned: T0 + 33 * 60, auto: true }] } };
+  const query = R.shareQuery(R.shareData(r, 2, "BX", true));
+  assert.match(query, /^\?execute=true&start=A&startCity=Hamburg&startType=STATION&startId=Master:A&destination=C&destinationCity=Hamburg&destinationType=STATION&destinationId=Master:C&date=\d\d\.\d\d\.\d{4}&time=\d\d:\d\d&timeIsDeparture=1&lines=S5,S7&picks=1:\d+&transfer=2&exclude=BX&ignore=1$/);
+  assert.doesNotMatch(query, /Musterstra|10\.1|53\.6/); // kein Start-Fussweg, keine Koordinate
+  assert.equal(R.shareData({ ...r, legs: [home] }, 1, "", false), null); // nur Fussweg: nichts zu teilen
+  const got = R.decodeShare(query);
+  assert.deepEqual([got.from.place.id, got.to.place.name, got.key, got.min, got.off, got.ignore, got.execute, got.arrive], ["Master:A", "C", r.key, 2, "BX", true, true, false]);
+  assert.deepEqual(plain(got.picks), [{ index: 1, planned: T0 + 33 * 60 }]); // Abschnitt 2 mit Fussweg davor = Fahrt Nr. 2 ab der ersten Fahrt
+  assert.match(got.when, /^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+});
+
+test("an HVV link without ids opens too, anything unclean is dropped", () => {
+  const hvv = "?execute=true&start=U%20Horner%20Rennbahn&startCity=Hamburg&startType=STATION&destination=Stade&destinationCity=Stade&destinationType=STATION&date=25.11.2026&time=22:03&timeIsDeparture=1&changeevent=4";
+  const got = R.decodeShare(hvv);
+  assert.deepEqual([got.from.text, got.to.text, got.when, got.key, got.execute], ["U Horner Rennbahn, Hamburg", "Stade", "2026-11-25T22:03", null, true]);
+  assert.equal(R.decodeShare(""), null);
+  assert.equal(R.decodeShare("?start=A"), null); // Ziel fehlt
+  assert.equal(R.decodeShare(hvv.replace("time=22:03", "time=25:00")).when, ""); // keine Uhrzeit
+  assert.equal(R.decodeShare(hvv.replace("25.11.2026", "31.02.2026")).when, "");
+  const bad = R.decodeShare("?start=A&startId=../evil&destination=B&picks=0:x&transfer=9&exclude=<b>");
+  assert.deepEqual([bad.from.text, bad.picks.length, bad.min, bad.off], ["A", 0, null, ""]); // fremde ID, Picks, Umsteigezeit und Filter werden verworfen
+});
+
+test("the share text shows the real times with the delay, like the app", () => {
+  const at = (min) => new Date((T0 + min * 60) * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  const late = { legs: [leg("S5", "A", "B", 0, 30, { depDelayMin: 2, arrDelayMin: 3 })] };
+  assert.equal(R.shareText(late), `A → B, ${at(2)} (+2 min) → ${at(33)} (+3 min)`);
+  assert.equal(R.shareText({ legs: [leg("S5", "A", "B", 0, 30)] }), `A → B, ${at(0)} → ${at(30)}`); // pünktlich oder ohne Echtzeit: keine Klammer
+});
+
+test("a train that only changes its number is shown as one ride, unless a part is cancelled", () => {
+  const { stayed, joinRide, joinCourses } = sandbox.HvvRoute;
+  const plain = (x) => JSON.parse(JSON.stringify(x)); // Arrays aus dem VM haben einen anderen Prototyp
+  const a = leg("S5", "Stade", "Neugraben", 0, 34, { direction: "Neugraben", stops: [{ name: "Fischbek", time: T0 + 30 * 60 }], stopCount: 7, noticeInfo: [{ summary: "Aufzug Neugraben" }] });
+  const walk = { line: null, from: a.to, to: a.to, dep: a.arr, arr: a.arr, walkMin: 0, stay: "Fährt weiter nach Elbgaustraße." };
+  const b = leg("S5", "Neugraben", "Hamburg Hbf", 36, 63, { direction: "Elbgaustraße", stops: [{ name: "Neuwiedenthal", time: T0 + 38 * 60 }], stopCount: 9, transfer: { stay: true, waitMin: 2 }, noticeInfo: [{ summary: "Aufzug Neugraben" }, { summary: "Hbf Gleis 1+2" }] });
+  assert.deepEqual(plain([0, 1, 2].map((i) => stayed([a, walk, b], i))), [false, false, true]);
+  assert.equal(stayed([a, walk, { ...b, cancelled: true }], 2), false);
+  assert.equal(stayed([{ ...a, cancelled: true }, walk, b], 2), false);
+
+  const one = joinRide(a, b);
+  assert.equal(one.direction, "Elbgaustraße");
+  assert.deepEqual([one.from.name, one.to.name, one.dep, one.arr, one.stopCount, one.durationMin], ["Stade", "Hamburg Hbf", a.dep, b.arr, 16, 63]);
+  assert.deepEqual(plain(one.stops.map((s) => s.name)), ["Fischbek", "Neugraben", "Neuwiedenthal"]);
+  assert.equal(one.stops[1].note, "2 min Halt, sitzen bleiben");
+  assert.deepEqual(plain(one.noticeInfo.map((n) => n.summary)), ["Aufzug Neugraben", "Hbf Gleis 1+2"]);
+  assert.equal(one.parts.length, 2);
+
+  const course = joinCourses([[{ id: "St", arr: null, dep: 1 }, { id: "Ng", arr: 2, dep: null }], [{ id: "Ng", arr: null, dep: 3, depDelayMin: 1 }, { id: "Hbf", arr: 4 }]]);
+  assert.deepEqual(plain(course.map((s) => [s.id, s.arr, s.dep])), [["St", null, 1], ["Ng", 2, 3], ["Hbf", 4, null]]);
+});
+
+test("routes from several searches are merged without duplicates, ordered by departure", () => {
+  const r = (key, plannedDep) => ({ key, plannedDep });
+  const merged = sandbox.HvvRoute.mergeRoutes([r("b", 200), r("c", 300)], [r("a", 100), r("b", 201), r("d", 400)]);
+  assert.deepEqual([...merged.map((x) => x.key)], ["a", "b", "c", "d"]); // Spread: Array aus dem VM-Kontext hat einen anderen Prototyp
+  assert.equal(merged[1].plannedDep, 200); // bei doppelten gilt die schon gezeigte Verbindung
 });

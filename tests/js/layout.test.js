@@ -12,7 +12,7 @@ const part = src.slice(src.indexOf("const MERGE_DIST_M"), src.indexOf("// Signal
 const KX = Math.cos((53.55 * Math.PI) / 180) * 111320, KY = 110540;
 
 function load(tracks) {
-  const code = `let tracks = T, corridorCache = null;\nconst isX = (l) => /^X/.test(l), isShown = () => true, colorOf = (l) => l;\n${part}\n;({ corridors, layoutPieces, trackGeoJson, setCache: (c) => { corridorCache = c; } })`;
+  const code = `let tracks = T, corridorCache = null;\nconst isX = (l) => /^X/.test(l), isBus = isX, isShown = () => true, colorOf = (l) => l;\n${part}\n;({ corridors, layoutPieces, trackGeoJson, setCache: (c) => { corridorCache = c; } })`;
   return vm.runInNewContext(code, { T: tracks, Math, Object, Map, Set });
 }
 const deg = (m, lat0 = 53.55) => m / (111320 * Math.cos((lat0 * Math.PI) / 180));

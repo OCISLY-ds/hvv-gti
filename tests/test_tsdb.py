@@ -5,7 +5,7 @@ import datetime as dt
 import os
 import unittest
 
-from hvv_gti.influx import line_protocol
+from hvv_gti.sammler.influx import line_protocol
 
 DSN = os.environ.get("HVV_TEST_DB")
 try:
@@ -21,7 +21,7 @@ NOW = int(dt.datetime.now(dt.timezone.utc).timestamp())
 class TsdbTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from hvv_gti import tsdb
+        from hvv_gti.planer import tsdb
 
         cls.tsdb = tsdb
         cls.conn = psycopg.connect(DSN)

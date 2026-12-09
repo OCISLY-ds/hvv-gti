@@ -2,9 +2,9 @@ import re
 import unittest
 from datetime import datetime, timezone
 
-from hvv_gti import trains
-from hvv_gti.client import GtiAuthError, GtiClient
-from hvv_gti.config import CORRIDOR, Config
+from hvv_gti.sammler import trains
+from hvv_gti.gemeinsam.client import GtiAuthError, GtiClient
+from hvv_gti.gemeinsam.config import CORRIDOR, Config
 
 from .fakes import FakeGti
 from .test_integration import client_for

@@ -3,8 +3,8 @@ import time
 import unittest
 from pathlib import Path
 
-from hvv_gti import network, web
-from hvv_gti.dedupe import drop_ghosts
+from hvv_gti.sammler import network; from hvv_gti.planer import web
+from hvv_gti.gemeinsam.dedupe import drop_ghosts
 
 from tests.test_web import FakeClient
 

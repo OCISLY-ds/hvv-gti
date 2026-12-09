@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from hvv_gti.geometry import KX, KY, clean, leg_shape
+from hvv_gti.planer.geometry import KX, KY, clean, leg_shape
 
 X0, Y0 = 10.0, 53.5
 
@@ -78,7 +78,7 @@ class LegShapeTests(unittest.TestCase):
 
 class RailFeaturesTest(unittest.TestCase):
     def test_only_local_passenger_lines_each_track_once(self):
-        from hvv_gti.geometry import rail_features
+        from hvv_gti.planer.geometry import rail_features
 
         a, b = at(0), at(1000)
         mid = at(500, 3)

@@ -13,6 +13,19 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>HVV Routenplaner</title>
+<meta name="description" content="Verbindungen im HVV mit Echtzeit und gemessener Pünktlichkeit – auch von und zu Adressen.">
+<!-- Link-Vorschau (WhatsApp, Signal, Telegram, iMessage, Mail): Bild und URL muessen absolut sein -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="HVV Routenplaner">
+<meta property="og:locale" content="de_DE">
+<meta property="og:url" content="https://hvv.florianvonbargen.de/">
+<meta property="og:title" content="HVV Routenplaner">
+<meta property="og:description" content="Verbindungen im HVV mit Echtzeit und gemessener Pünktlichkeit – auch von und zu Adressen.">
+<meta property="og:image" content="https://hvv.florianvonbargen.de/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="HVV Routenplaner: Verbindung mit Pünktlichkeit in Prozent">
+<meta name="twitter:card" content="summary_large_image">
 <script>try{var t=localStorage.getItem("hvv.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="stylesheet" href="route.css">
 </head>
@@ -43,7 +56,7 @@
     </div>
 
     <div class="filters">
-    <details class="opts flt" id="when-box" hidden>
+    <details class="opts flt" name="filter" id="when-box" hidden>
       <summary><svg class="fi" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.5a.5.5 0 0 0-1 0V9a.5.5 0 0 0 .252.434l3.5 2a.5.5 0 0 0 .496-.868L8 8.71z"/><path d="M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16m7-8A7 7 0 1 1 1 8a7 7 0 0 1 14 0"/></svg><span class="sr">Zeit: </span><b id="when-val">Abfahrt jetzt</b></summary>
       <div class="when">
         <div class="seg" role="radiogroup" aria-label="Zeitbezug">
@@ -55,15 +68,28 @@
       </div>
     </details>
 
-    <details class="opts flt">
+    <details class="opts flt" name="filter">
+      <summary><svg class="fi" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1.5 1.5A.5.5 0 0 1 2 1h12a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-.128.334L10 8.692V13.5a.5.5 0 0 1-.342.474l-3 1A.5.5 0 0 1 6 14.5V8.692L1.628 3.834A.5.5 0 0 1 1.5 3.5z"/></svg><span class="sr">Verkehrsmittel: </span><b id="modes-val"></b></summary>
+      <div class="mint">
+        <span class="hint">Abgewählte Verkehrsmittel kommen in den Verbindungen nicht vor.</span>
+        <div class="modes" role="group" aria-label="Verkehrsmittel">
+          <button type="button" class="mode-chip" data-mode="BX" aria-pressed="true"><span class="mi" data-icon="logoBus"></span>Bus</button>
+          <button type="button" class="mode-chip" data-mode="S" aria-pressed="true"><span class="mi" data-icon="logoS"></span>S-Bahn</button>
+          <button type="button" class="mode-chip" data-mode="U" aria-pressed="true"><span class="mi" data-icon="logoU"></span>U-Bahn</button>
+          <button type="button" class="mode-chip" data-mode="RZ" aria-pressed="true"><span class="mi" data-icon="logoTrain"></span>RE/RB</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="opts flt" name="filter">
       <summary><svg class="fi" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M1 11.5a.5.5 0 0 0 .5.5h11.793l-3.147 3.146a.5.5 0 0 0 .708.708l4-4a.5.5 0 0 0 0-.708l-4-4a.5.5 0 0 0-.708.708L13.293 11H1.5a.5.5 0 0 0-.5.5m14-7a.5.5 0 0 1-.5.5H2.707l3.147 3.146a.5.5 0 1 1-.708.708l-4-4a.5.5 0 0 1 0-.708l4-4a.5.5 0 1 1 .708.708L2.707 4H14.5a.5.5 0 0 1 .5.5"/></svg><span class="sr">Umsteigezeit: </span><b id="min-val"></b></summary>
       <label class="mint">
-        <span class="hint">Mindestzeit zwischen Ankunft und Abfahrt, inklusive Fußweg. „Nur Fahrplan“ rechnet mit der geplanten Umsteigezeit: Wer genau so viel Verspätung hat, wie Reserve bleibt, verpasst den Anschluss.</span>
-        <input id="min" type="range" min="0" max="5" step="1" value="0" aria-describedby="min-val">
+        <span class="hint">Mindestzeit zwischen Ankunft und Abfahrt, inklusive Fußweg. „Nur Fahrplan“ rechnet mit der geplanten Umsteigezeit: Wer mehr Verspätung hat, als Reserve bleibt, verpasst den Anschluss.</span>
+        <input id="min" type="range" min="0" max="5" step="1" value="1" aria-describedby="min-val">
       </label>
     </details>
 
-    <details class="opts flt">
+    <details class="opts flt" name="filter">
       <summary><svg class="fi" xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="m10.97 4.97-.02.022-3.473 4.425-2.093-2.094a.75.75 0 0 0-1.06 1.06L6.97 11.03a.75.75 0 0 0 1.079-.02l3.992-4.99a.75.75 0 0 0-1.071-1.05"/></svg><span class="sr">Pünktlichkeit: </span><b id="punct-val"></b></summary>
       <label class="mint">
         <span class="hint">Blendet Verbindungen aus, die laut den Messdaten seltener pünktlich am Ziel ankommen (höchstens 3 Minuten Verspätung). Verbindungen ohne Messdaten bleiben sichtbar.</span>
@@ -77,11 +103,16 @@
   </form>
 
   <div id="savedbar" class="savedbar" hidden></div>
+  <div id="install" class="savedbar" hidden>
+    <span id="install-text"></span>
+    <span><button type="button" id="install-go" class="link" hidden>Installieren</button><button type="button" id="install-no" class="link">Nicht mehr zeigen</button></span>
+  </div>
   </div>
 
   <p id="status" class="sr" role="status"></p>
   <section id="out" aria-busy="false" aria-label="Verbindungen" tabindex="-1"></section>
   <footer class="foot" id="foot" hidden>Wahrscheinlichkeiten aus den Verspätungen, die dieser Dienst selbst gemessen hat. Zeiten mit Funksymbol sind Echtzeitprognosen.</footer>
+  <nav class="legal-nav" aria-label="Rechtliches"><a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a><a href="changelog.html" class="ver">Version 0.11.0</a></nav>
 </main>
 <script src="route.js"></script>
 </body>

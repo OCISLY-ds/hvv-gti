@@ -1,0 +1,17 @@
+# Weiche vor dem Planer: der Cloudflare-Tunnel zeigt auf localhost:8090; /admin/ geht an Grafana, alles andere an den Planer.
+{
+	admin off
+	servers {
+		trusted_proxies static private_ranges # Tunnel und Docker: X-Forwarded-For behalten, der Planer begrenzt je echter Client-IP
+	}
+}
+
+:8080 {
+	redir /admin /admin/
+	handle /admin/* {
+		reverse_proxy grafana:3000
+	}
+	handle {
+		reverse_proxy map:8090
+	}
+}

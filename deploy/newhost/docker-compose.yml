@@ -1,4 +1,5 @@
-# Neue Maschine: TimescaleDB, Importer (holt die Datenpakete aus GitHub), Routenplaner (mit 3D-Bahnhoefen) und (optional) Cloudflare-Tunnel. Kein Grafana: das bleibt mit Influx auf dem Pi.
+# Neue Maschine: TimescaleDB, Importer (holt die Datenpakete aus GitHub), Routenplaner, Grafana fuer die Nutzungsstatistik unter /admin/ hinter der Weiche (Caddy)
+# und (optional) Cloudflare-Tunnel. Die Grafana mit den Influx-Dashboards bleibt auf dem Pi.
 # Der Pi sammelt weiter die GTI-Daten und verschickt sie per GitHub-Release; die Maschinen sprechen nie direkt miteinander.
 # Start:  cd deploy/newhost && cp .env.example .env && (ausfuellen) && docker compose up -d --build
 # Aufbau und Umzug Schritt fuer Schritt: MIGRATION.md
@@ -14,6 +15,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?in .env setzen}
       POSTGRES_DB: hvv
       HVV_RO_PASSWORD: ${HVV_RO_PASSWORD:?in .env setzen}
+      HVV_WEB_PASSWORD: ${HVV_WEB_PASSWORD:?in .env setzen}
       TS_TUNE_MEMORY: ${DB_MEMORY:-4GB}  # so viel RAM soll die Datenbank nutzen duerfen (timescaledb-tune)
       TS_TUNE_NUM_CPUS: ${DB_CPUS:-4}
     volumes:
@@ -51,7 +53,7 @@ services:
       GITHUB_REPO: ${GITHUB_REPO:?in .env setzen}
       GITHUB_TOKEN: ${GITHUB_TOKEN:?in .env setzen}
       HVV_IMPORT_INTERVAL: ${HVV_IMPORT_INTERVAL:-300}
-    user: "1000:1000"
+    user: "1001:1001"
     volumes:  # fuer `docker compose run --rm importer pull-assets`: Kacheln, Gleise und Logos aus dem Release assets-map
       - ../../data:/app/data
       - ../../map/data:/app/map/data
@@ -71,16 +73,55 @@ services:
       HVV_API_VERSION: ${HVV_API_VERSION:-63}
       HVV_MIN_REQUEST_INTERVAL: ${HVV_MIN_REQUEST_INTERVAL:-1.2}
       HVV_DB_URL: postgresql://hvv_ro:${HVV_RO_PASSWORD}@timescaledb:5432/hvv
-    user: "1000:1000"
+      HVV_STATS_DB_URL: postgresql://hvv_web:${HVV_WEB_PASSWORD}@timescaledb:5432/hvv  # anonyme Nutzungsstatistik (Grafana /admin/)
+      HVV_PUSH_CONTACT: ${PUBLIC_URL}  # Kontakt fuer die Push-Dienste (VAPID); ohne den Wert gibt es keine Push-Nachrichten
+    user: "1001:1001"
     volumes:
       - ../../data:/app/data
       - ../../map/data:/app/map/data
-    ports:
-      - "127.0.0.1:8090:8090"
     depends_on:
       dbinit: {condition: service_completed_successfully}
 
-  # Oeffentlicher Zugang zum Planer ueber Cloudflare (Profil "tunnel"): im Dashboard zeigt der Public Hostname auf http://localhost:8090
+  # Weiche (Caddyfile): localhost:8090 ist der Eingang fuer den Tunnel; /admin/ -> Grafana, alles andere -> Planer
+  proxy:
+    image: caddy:2.8.4-alpine
+    container_name: hvv-proxy
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:8090:8080"
+    depends_on: [map, grafana]
+
+  # Admin-Dashboard unter https://<Planer>/admin/ (Login mit GRAFANA_ADMIN_PASSWORD), liest die TimescaleDB nur lesend
+  grafana:
+    image: grafana/grafana-oss:11.3.1
+    container_name: hvv-grafana
+    restart: unless-stopped
+    environment:
+      GF_SERVER_ROOT_URL: ${PUBLIC_URL:?in .env setzen}/admin/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?in .env setzen}
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/hvv-admin.json
+      HVV_RO_PASSWORD: ${HVV_RO_PASSWORD}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ../../grafana/admin/datasources.yaml:/etc/grafana/provisioning/datasources/hvv.yaml:ro
+      - ../../grafana/admin/dashboards.yaml:/etc/grafana/provisioning/dashboards/hvv.yaml:ro
+      - ../../grafana/admin/hvv-admin.json:/etc/grafana/dashboards/hvv-admin.json:ro
+    depends_on:
+      timescaledb: {condition: service_healthy}
+
+  # Oeffentlicher Zugang ueber Cloudflare (Profil "tunnel"): im Dashboard zeigt der Public Hostname auf http://localhost:8090 (die Weiche)
   tunnel:
     profiles: ["tunnel"]
     image: cloudflare/cloudflared:latest
@@ -93,3 +134,4 @@ services:
 
 volumes:
   db-data:
+  grafana-data:

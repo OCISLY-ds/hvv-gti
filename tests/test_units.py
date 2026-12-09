@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from hvv_gti.client import gti_time, sign
-from hvv_gti.config import ROUTES, Config, ConfigError, load_dotenv
-from hvv_gti.influx import line_protocol
+from hvv_gti.gemeinsam.client import gti_time, sign
+from hvv_gti.gemeinsam.config import ROUTES, Config, ConfigError, load_dotenv
+from hvv_gti.sammler.influx import line_protocol
 
 
 class SignTest(unittest.TestCase):

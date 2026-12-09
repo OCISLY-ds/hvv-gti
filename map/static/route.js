@@ -11,11 +11,11 @@
   };
   const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
   const num = (v) => String(v).replace(".", ",");
-  // Dauer: 81 min -> "1 h 21 min", 120 min -> "2 h"
+  // Dauer: 81 min -> "1h 21 min", 120 min -> "2h"
   const dur = (min) => {
     const m = Math.round(min);
     if (m < 60) return `${m} min`;
-    return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+    return m % 60 ? `${Math.floor(m / 60)}h ${m % 60} min` : `${m / 60}h`;
   };
   const pct = (v) => `${num(v)} %`;
   const tone = (v) => (v >= 90 ? "good" : v >= 75 ? "mid" : "bad");
@@ -69,11 +69,24 @@
     stay: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="m10.97 4.97-.02.022-3.473 4.425-2.093-2.094a.75.75 0 0 0-1.06 1.06L6.97 11.03a.75.75 0 0 0 1.079-.02l3.992-4.99a.75.75 0 0 0-1.071-1.05"/></svg>',
     refresh: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg>',
     chevron: svg('<path d="M5.5 9l6.5 6.5L18.5 9"/>'),
+    up: svg('<path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/>'),
+    down: svg('<path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/>'),
     walk: svg('<circle cx="13" cy="4.6" r="1.8" fill="currentColor"/><path d="M9.5 21.5l1.7-6.3-2.3-2.2v-4l-1.8 2.2M13 8.5l1.7 3.2 3 .8M11.2 15.2l3.5 1.6.9 4.7M8.9 9.1l3.6-1.4c.4-.1.9.1 1 .5"/>'),
     swapStop: svg('<path d="M7 7h12M7 7l3-3M7 7l3 3M17 17H5m12 0l-3-3m3 3l-3 3"/>'),
     // Funksymbol fuer Echtzeit: Punkt und zwei Bogen, die nacheinander aufleuchten (CSS .live)
     live: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path class="w1" d="M3 8.2a4.8 4.8 0 0 1 4.8 4.8"/><path class="w2" d="M3 3.2A9.8 9.8 0 0 1 12.8 13"/></g><circle cx="3.6" cy="12.4" r="1.7" fill="currentColor"/></svg>',
   };
+  // Verkehrsmittel-Logos im Filter: gruener S-Kreis, blaues U, rotes Bus- und graues Regionalzug-Schild (Farben wie lineColor)
+  const logo = (color, shape, inner) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${shape.replace("/>", ` fill="${color}"/>`)}<g fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</g></svg>`;
+  const BOX = '<rect x="1" y="1" width="22" height="22" rx="5"/>';
+  Object.assign(ICONS, {
+    star: ICONS.poi,
+    starFill: svg(ICONS.poi.match(/<path[^>]*\/>/)[0], "currentColor"),
+    logoS: logo("#2ca147", '<circle cx="12" cy="12" r="11"/>', '<path stroke-width="2.4" d="M15.2 9.3c-.6-1-1.7-1.5-3.1-1.5-1.7 0-2.8.8-2.8 2 0 3.1 6 1.4 6 4.4 0 1.3-1.3 2.1-3 2.1-1.4 0-2.5-.5-3.2-1.6"/>'),
+    logoU: logo("#1a6fb5", BOX, '<path stroke-width="2.4" d="M8.4 6.8v6.2a3.6 3.6 0 0 0 7.2 0V6.8"/>'),
+    logoBus: logo("#d52b1e", BOX, '<rect x="5.5" y="4.5" width="13" height="12" rx="2.5"/><path d="M5.5 10h13M8 19.5v-3M16 19.5v-3"/>'),
+    logoTrain: logo("#5b6785", BOX, '<rect x="6" y="4" width="12" height="11.5" rx="2.5"/><path d="M6 10h12M8.5 20l1.5-4.5M15.5 20L14 15.5"/>'),
+  });
   const icon = (name, cls) => {
     const n = node("span", cls || "");
     n.innerHTML = ICONS[name];
@@ -387,7 +400,7 @@
       big.append(mark);
     }
     cell.append(big);
-    if (live && delayMin !== 0 && !cancelled) cell.append(node("span", "plan", `Plan ${hhmm(ts)}`), node("b", "dl " + delayClass(delayMin), `${signed(delayMin)} min`));
+    if (live && delayMin !== 0 && !cancelled) cell.append(node("b", "dl " + delayClass(delayMin), `${signed(delayMin)} min`));
     return cell;
   }
 
@@ -436,6 +449,25 @@
     return box;
   }
 
+  // ---- Weiterfahrt im selben Zug ----
+  // Die GTI liefert manche Zuege als zwei Fahrten mit neuer Fahrtnummer (S5 Stade - Neugraben - Hbf) und markiert die zweite als "faehrt weiter".
+  // Wir zeigen sie als eine Fahrt mit dem Wechselhalt als Zwischenhalt. Faellt ein Teil aus, bleibt es ein echter Umstieg.
+  const stayed = (legs, i) => {
+    const leg = legs[i];
+    if (!leg.line || !leg.transfer || !leg.transfer.stay || leg.cancelled) return false;
+    const before = legs.slice(0, i).reverse().find((l) => l.line);
+    return !!before && !before.cancelled;
+  };
+  const joinRide = (a, b) => ({
+    ...b, // Richtung, Ziel, Ankunft und Ausstiegs-Statistik vom letzten Teil
+    from: a.from, dep: a.dep, depDelayMin: a.depDelayMin, origin: a.origin, transfer: a.transfer,
+    stops: [...(a.stops || []), { name: a.to.name, time: b.dep, delayMin: b.depDelayMin, x: a.to.x, y: a.to.y, note: `${dur(b.transfer.waitMin)} Halt, sitzen bleiben` }, ...(b.stops || [])],
+    stopCount: (a.stopCount || 0) + (b.stopCount || 0),
+    durationMin: known(a.dep) && known(b.arr) ? Math.round((b.arr - a.dep) / 60) : null,
+    noticeInfo: [...(a.noticeInfo || []), ...(b.noticeInfo || [])].filter((n, i, all) => all.findIndex((m) => m.summary === n.summary) === i),
+    parts: [...(a.parts || [a]), b],
+  });
+
   // ---- Fahrtverlauf: alle Halte der Fahrt, der gefahrene Abschnitt hervorgehoben ----
   const courseCache = new Map();
   const COURSE_TTL = 30000;
@@ -456,6 +488,19 @@
     pending.catch(() => courseCache.delete(key));
     return pending;
   }
+
+  // Verlaeufe der Teile einer zusammengelegten Fahrt: der Wechselhalt endet den einen und beginnt den naechsten, er steht nur einmal da
+  const joinCourses = (lists) => lists.reduce((all, stops) => {
+    const last = all[all.length - 1];
+    if (last && stops.length && stops[0].id === last.id) return [...all.slice(0, -1), { ...last, dep: stops[0].dep, depDelayMin: stops[0].depDelayMin }, ...stops.slice(1)];
+    return [...all, ...stops];
+  }, []);
+  const loadRideCourse = (leg) => (leg.parts ? Promise.all(leg.parts.map(loadCourse)).then(joinCourses) : loadCourse(leg));
+  const peekRideCourse = (leg) => {
+    if (!leg.parts) return peekCourse(leg);
+    const lists = leg.parts.map(peekCourse);
+    return lists.every(Boolean) ? joinCourses(lists) : null;
+  };
 
   // Einstieg und Ausstieg im Verlauf: dieselbe Haltestelle kann zweimal vorkommen, deshalb zaehlt bei der Starthaltestelle auch die Zeit
   function ridden(stops, leg) {
@@ -492,10 +537,10 @@
 
   function showCourse(panel, leg) {
     panel.style.setProperty("--c", lineColor(leg));
-    const stale = peekCourse(leg);
+    const stale = peekRideCourse(leg);
     if (stale) renderCourse(panel, leg, stale);
     else panel.replaceChildren(node("div", "state", "Fahrtverlauf wird geladen …"));
-    loadCourse(leg)
+    loadRideCourse(leg)
       .then((stops) => panel.isConnected && renderCourse(panel, leg, stops))
       .catch((e) => {
         if (!panel.isConnected || stale) return; // ein veralteter Verlauf bleibt stehen
@@ -524,7 +569,7 @@
     };
     if (late && Array.isArray(late.hist)) {
       const scope = late.scope === "ganze Linie" ? "ganze Linie" : /^Vorhalt/.test(late.scope) ? `${late.scope} (am Endhalt fehlen Messdaten)` : "dieser Halt";
-      const when = { "gleiche Tagesart und Uhrzeit": "Werktag bzw. Wochenende, ±1 Stunde um die Abfahrt", "gleiche Uhrzeit": "±1 Stunde um die Abfahrt, alle Wochentage", "alle Zeiten": "alle Tageszeiten" }[late.window] || late.window;
+      const when = { "gleiche Tagesart und Uhrzeit": "±1 Stunde um die Abfahrt", "gleiche Uhrzeit": "±1 Stunde um die Abfahrt, alle Wochentage", "alle Zeiten": "alle Tageszeiten" }[late.window] || late.window;
       box.append(node("div", "sc-h", "Verspätung bei Ankunft"), node("div", "sc-s", `${scope} · ${when} · letzte 30 Tage`));
       const max = Math.max(...late.hist, 1);
       late.hist.forEach((v, i) => box.append(row(HIST_LABELS[i], v, HIST_TONES[i], max)));
@@ -578,7 +623,7 @@
       const alts = node("div", "alts");
       alts.hidden = true;
       body.append(alts);
-      ctx.alts.push({ el: alts, leg, index: legIndex });
+      ctx.alts.push({ el: alts, leg: leg.parts ? leg.parts[0] : leg, index: legIndex });
     }
     if (leg.cancelled) body.append(node("div", "warn", "Diese Fahrt fällt aus."));
     for (const info of leg.noticeInfo || []) body.append(noticeBox(info));
@@ -586,9 +631,17 @@
     const details = node("div", "details");
     const stopsKey = `${ctx && ctx.route ? ctx.route.key : ""}:${legIndex}`;
     details.hidden = !state.stopsOpen.has(stopsKey); // bleibt beim Neuladen der Liste so, wie du es gelassen hast
-    const hasDetails = (leg.stops && leg.stops.length) || leg.origin;
+    const hasDetails = ((leg.stops && leg.stops.length) || leg.origin) && leg.stopCount !== 1; // eine Haltestelle: nichts aufzuklappen
     const ride = known(leg.durationMin) ? ` (${dur(leg.durationMin)})` : "";
     const label = leg.stopCount ? `Fahre ${leg.stopCount} Haltestelle${leg.stopCount === 1 ? "" : "n"}${ride}` : `Fahrt${ride}`;
+    const setPanel = (btn, panel, key, open) => {
+      panel.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      btn.classList.toggle("open", open);
+      if (open) state.stopsOpen.add(key);
+      else state.stopsOpen.delete(key);
+    };
+    let closeStat = () => {};
     const toggle = node(hasDetails ? "button" : "div", "more");
     toggle.append(node("span", "", label));
     if (hasDetails) {
@@ -597,20 +650,19 @@
       toggle.classList.toggle("open", !details.hidden);
       toggle.append(icon("chevron"));
       toggle.addEventListener("click", () => {
-        details.hidden = !details.hidden;
-        toggle.setAttribute("aria-expanded", String(!details.hidden));
-        toggle.classList.toggle("open", !details.hidden);
-        if (details.hidden) state.stopsOpen.delete(stopsKey);
-        else state.stopsOpen.add(stopsKey);
+        const open = details.hidden;
+        setPanel(toggle, details, stopsKey, open);
+        if (open) closeStat(); // Haltestellenliste und Statistik nie zugleich
       });
     }
-    body.append(toggle);
+    body.append(toggle, details); // Haltestellen direkt unter ihrem Knopf, die Statistik bleibt darunter
+    const closeStops = () => hasDetails && setPanel(toggle, details, stopsKey, false);
 
     const st = leg.stats;
     const MIN_N = 100; // kleinere Stichproben sagen zu wenig: dann gar nichts zeigen
     const bits = [];
     const lateOk = st && st.alight && st.alight.n >= MIN_N;
-    const cancelOk = st && known(st.cancelRate) && st.cancelN >= MIN_N;
+    const cancelOk = st && st.cancelRate > 0 && st.cancelN >= MIN_N; // 0 % in 30 Tagen heisst: die Quelle meldet fuer die Linie keine Ausfaelle, nicht dass nie etwas ausfaellt
     if (lateOk) bits.push(`pünktlich ${pct(st.alight.ontimePct)} · Ø ${num(st.alight.avgMin)} min${st.alight.scope === "ganze Linie" ? " (Linie gesamt)" : /^Vorhalt/.test(st.alight.scope) ? ` (${st.alight.scope})` : ""}`);
     if (cancelOk) bits.push(`Ausfälle ${pct(num(st.cancelRate))}`);
     if (bits.length) {
@@ -624,12 +676,11 @@
         toggle.setAttribute("aria-expanded", String(!chart.hidden));
         toggle.classList.toggle("open", !chart.hidden);
         toggle.append(icon("chevron"));
+        closeStat = () => setPanel(toggle, chart, statKey, false);
         toggle.addEventListener("click", () => {
-          chart.hidden = !chart.hidden;
-          toggle.setAttribute("aria-expanded", String(!chart.hidden));
-          toggle.classList.toggle("open", !chart.hidden);
-          if (chart.hidden) state.stopsOpen.delete(statKey);
-          else state.stopsOpen.add(statKey);
+          const open = chart.hidden;
+          setPanel(toggle, chart, statKey, open);
+          if (open) closeStops();
         });
       }
       body.append(toggle);
@@ -639,11 +690,12 @@
     if (leg.origin) details.append(node("div", "info", `Fahrt ab ${leg.origin}`));
     for (const stop of leg.stops || []) {
       const row = node("div", "stop");
-      row.append(node("span", "tm2 " + (known(stop.delayMin) ? delayClass(stop.delayMin) : ""), stop.time ? hhmm(stop.time + (stop.delayMin || 0) * 60) : ""), node("span", "nm2", stop.name));
+      const name = node("span", "nm2", stop.name);
+      if (stop.note) name.append(node("small", "tag", stop.note));
+      row.append(node("span", "tm2 " + (known(stop.delayMin) ? delayClass(stop.delayMin) : ""), stop.time ? hhmm(stop.time + (stop.delayMin || 0) * 60) : ""), name);
       if (stop.delayMin) row.append(node("span", "dm " + delayClass(stop.delayMin), signed(stop.delayMin)));
       details.append(row);
     }
-    body.append(details);
     const tm = node("div", "tm");
     tm.append(rail);
     mid.append(tm, body);
@@ -668,42 +720,34 @@
       row.append(tm, body);
       return row;
     }
+    const reserve = tr.waitMin - Math.max(walk, minTransfer);
+    // mit Echtzeit die aktuelle Reserve (Verspaetung von Zubringer und Anschluss eingerechnet), sonst die laut Fahrplan
+    const live = feeder && next && known(feeder.arrDelayMin) ? reserve + (next.depDelayMin || 0) - feeder.arrDelayMin : null;
+    const shown = live !== null ? live : reserve;
     const parts = [];
     if (walk) parts.push(`${dur(walk)} zu Fuß`);
     if (tr.waitMin - walk > 0) parts.push(`${dur(tr.waitMin - walk)} warten`);
     if (!parts.length) parts.push("keine Wartezeit");
     const text = node("div", "xtext");
-    text.append(icon("swapStop"), node("span", "", parts.join(", ").replace(/^./, (c) => c.toUpperCase())));
+    text.append(icon("swapStop"), node("span", "", parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + (shown >= 0 ? ` (${dur(shown)} Reserve)`.replace(/ (?!\()/g, "\u00a0") : "")));
     body.append(text);
     const chips = node("div", "xchips");
     const catchPct = tr.catchByMin ? tr.catchByMin[String(minTransfer)] : undefined;
     if (catchPct !== undefined) {
       const chip = node("span", "pill " + (catchPct >= 90 ? "good" : catchPct >= 60 ? "mid" : "bad"), `Anschluss ca. ${pct(num(catchPct))}`);
-      const reserve = tr.waitMin - Math.max(walk, minTransfer);
-      chip.title = reserve > 0 ? `Reserve laut Fahrplan: ${reserve} min. Ein Zubringer, der ${reserve} min oder mehr zu spät kommt, gilt als verpasst.` : "Keine Reserve: schon ein pünktlicher Zubringer reicht nicht für die gewählte Umsteigezeit.";
+      chip.title = reserve > 0 ? `Reserve laut Fahrplan: ${reserve} min. Ein Zubringer, der mehr als ${reserve} min zu spät kommt, gilt als verpasst.` : reserve === 0 ? "Keine Reserve: jede Verspätung des Zubringers verpasst den Anschluss." : "Keine Reserve: schon ein pünktlicher Zubringer reicht nicht für die gewählte Umsteigezeit.";
       chips.append(chip);
     }
-    if (feeder && next && known(feeder.arrDelayMin)) {
-      const live = tr.waitMin + (next.depDelayMin || 0) - feeder.arrDelayMin - Math.max(walk, minTransfer);
-      if (feeder.arrDelayMin || next.depDelayMin || live <= 0) {
-        chips.append(node("span", "pill " + (live <= 0 ? "bad" : live <= 1 ? "mid" : "good"), live <= 0 ? "Nach aktueller Prognose verpasst" : `Aktuell ${dur(live)} Reserve`));
-        if (live <= 0 && ctx && state.ignore.has(ctx.route.key)) {
-          const again = node("button", "link", "Alternative anzeigen");
-          again.type = "button";
-          again.addEventListener("click", () => showAlternative(ctx.ri));
-          chips.append(again);
-        }
+    if (live !== null && live < 0) {
+      chips.append(node("span", "pill bad", "Nach aktueller Prognose verpasst"));
+      if (ctx && state.ignore.has(ctx.route.key)) {
+        const again = node("button", "link", "Alternative anzeigen");
+        again.type = "button";
+        again.addEventListener("click", () => showAlternative(ctx.ri));
+        chips.append(again);
       }
     }
     if (chips.childElementCount) body.append(chips);
-    if (tr.model && tr.model.id) {
-      // Bahnhof und beide Bahnsteige sind im 3D-Modell eindeutig bekannt (hvv_gti/stationmatch.py): Umstiegsweg ansehen
-      const view = node("a", "link", "Umstieg in 3D ansehen");
-      view.href = `station.html?id=${encodeURIComponent(tr.model.id)}&from=${encodeURIComponent(tr.model.from)}&to=${encodeURIComponent(tr.model.to)}`;
-      view.target = "_blank";
-      view.rel = "noopener";
-      body.append(view);
-    }
     {
       const tm = node("div", "tm");
       tm.append(node("div", "rail"));
@@ -747,7 +791,7 @@
     });
   }
 
-  function tripHead(r, minTransfer) {
+  function tripHead(r, minTransfer, showVia) {
     const head = node("button", "trip-head");
     head.type = "button";
     const dep = r.realDep || r.plannedDep, arr = r.realArr || r.plannedArr;
@@ -764,7 +808,7 @@
 
     // Verlauf: Fussweg am Anfang/Ende und die Linienschilder in Reihenfolge
     const mid = node("div", "trip-mid");
-    const steps = r.legs.filter((leg, i) => leg.line || i === 0 || i === r.legs.length - 1);
+    const steps = r.legs.filter((leg, i) => !stayed(r.legs, i) && (leg.line || i === 0 || i === r.legs.length - 1));
     steps.forEach((leg) => {
       if (mid.childElementCount) mid.append(node("span", "sep", "›"));
       if (leg.line) mid.append(badge(leg.line, leg.mode));
@@ -778,12 +822,20 @@
 
     const foot = node("div", "trip-foot");
     const rides = r.legs.filter((l) => l.line).length;
-    const changes = rides - 1 - r.legs.filter((l) => l.transfer && l.transfer.stay).length; // derselbe Zug faehrt weiter: kein Umstieg
+    const changes = rides - 1 - r.legs.filter((l, i) => stayed(r.legs, i)).length; // derselbe Zug faehrt weiter: kein Umstieg
     foot.append(node("span", "pill", changes > 0 ? `${changes} Umstieg${changes > 1 ? "e" : ""}` : "Direkt"));
+    const ride = r.legs.find((l) => l.line);
+    if (showVia && changes > 0 && ride) foot.append(node("span", "pill via", `Umstieg in ${ride.to.name}`)); // Alternativen zum Umstieg: der Halt unterscheidet sie
     const rel = r.reliability || {};
     const by = (rel.byMinTransfer || {})[String(minTransfer)] || rel;
     if (by.ontimePct !== undefined) foot.append(node("span", "pill " + tone(by.ontimePct), `${pct(by.ontimePct)} pünktlich`));
-    if (rel.cancelPct !== undefined && rel.cancelPct >= 1) foot.append(node("span", "pill " + (rel.cancelPct >= 5 ? "bad" : "mid"), `Ausfall ${pct(rel.cancelPct)}`));
+    if (rel.cancelPct !== undefined && rel.cancelPct >= 1) {
+      const pill = node("span", "pill " + (rel.cancelPct >= 5 ? "bad" : "mid"), `Ausfall ${pct(rel.cancelPct)}`);
+      const missing = rel.cancelMissing || [];
+      const hint = missing.length ? `Gemessen für ${rel.cancelCoverage}; ohne Messung: ${missing.join(", ")}.` : "";
+      if (hint) pill.title = hint;
+      foot.append(pill);
+    }
     if (r.realArr && r.plannedArr && Math.round((r.realArr - r.plannedArr) / 60) >= 1) foot.append(node("span", "pill late1", `Ankunft +${Math.round((r.realArr - r.plannedArr) / 60)} min`));
     if (r.custom && r.custom.picks.some((pick) => pick.auto)) foot.append(node("span", "pill custom", "Alternative"));
     else if (r.custom) foot.append(node("span", "pill custom", "Eigene Abfahrt"));
@@ -803,6 +855,7 @@
   // Orts- und Stadtteilnamen als Textmarken (ohne Schriftdateien): [Name, x, y, Klasse], gross zuerst, ueberlappende werden weggelassen
   const PLACE_MINZOOM = { c: 0, t: 8, a: 9, s: 10, q: 11, n: 11.8, v: 11.5, h: 13 }; // Stadt, Gemeinde, Flughafen, Stadtteil, Viertel, Quartier, Dorf, Weiler
   const loadPlaces = () => (placesData = placesData || fetch("/tiles/places.json").then((r) => (r.ok ? r.json() : [])).catch(() => []));
+  const FLAG_LIFT = 18; // Start-/Ziel-Marke schwebt so viele px ueber der Haltestelle (Steg verbindet sie), damit sie die Strecke beim Herauszoomen nicht verdeckt
   function labelPlaces(h) {
     const map = h.map, zoom = map.getZoom(), b = map.getBounds();
     h.labels.forEach((m) => m.remove());
@@ -810,7 +863,7 @@
     // Start, Ziel und Linienschilder haben Vorrang: dort keine Ortsnamen
     const taken = (h.fixed || []).map(([x, y, w, ht, above]) => {
       const p = map.project([x, y]);
-      return above ? [p.x - w / 2, p.y - ht - 4, p.x + w / 2, p.y + 6] : [p.x - w / 2, p.y - ht / 2, p.x + w / 2, p.y + ht / 2];
+      return above ? [p.x - w / 2, p.y - ht - 4 - FLAG_LIFT, p.x + w / 2, p.y + 6] : [p.x - w / 2, p.y - ht / 2, p.x + w / 2, p.y + ht / 2];
     });
     for (const [name, x, y, kind] of h.places) {
       if (zoom < PLACE_MINZOOM[kind] || !b.contains([x, y])) continue;
@@ -821,6 +874,14 @@
       const el = node("div", "place " + kind, kind === "a" ? "✈ " + name : name);
       h.labels.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([x, y]).addTo(map));
     }
+  }
+
+  // Sobald Ergebnisse stehen, MapLibre (280 KB gepackt) nur in den Browser-Cache holen, ohne es auszufuehren: das erste Aufklappen wartet dann nicht auf den Download
+  let mapPrefetched = false;
+  function prefetchMapLib() {
+    if (mapPrefetched || mapLib || (navigator.connection && navigator.connection.saveData)) return;
+    mapPrefetched = true;
+    for (const href of ["vendor/maplibre-gl.js", "vendor/pmtiles.js", "vendor/maplibre-gl.css"]) document.head.append(Object.assign(document.createElement("link"), { rel: "prefetch", href }));
   }
 
   function loadMapLib() {
@@ -839,7 +900,7 @@
       el.onload = el.onerror = resolve; // ohne Stylesheet laeuft die Karte trotzdem, nur unschoener
       document.head.append(el);
     });
-    mapLib = Promise.all([css, script("vendor/maplibre-gl.js").then(() => script("vendor/pmtiles.js"))]).then(() => {
+    mapLib = Promise.all([css, script("vendor/maplibre-gl.js"), script("vendor/pmtiles.js")]).then(() => { // pmtiles.js braucht MapLibre nicht: parallel laden
       maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
     });
     mapLib.catch(() => (mapLib = null));
@@ -914,13 +975,34 @@
     if (!geo.pts.length) return;
     const b = new maplibregl.LngLatBounds(geo.pts[0], geo.pts[0]);
     geo.pts.forEach((p) => b.extend(p));
-    map.fitBounds(b, { padding: { top: 46, bottom: 26, left: 34, right: 34 }, maxZoom: 15, duration: animate ? 400 : 0 });
+    map.fitBounds(b, { padding: { top: 50, bottom: 26, left: 44, right: 44 }, maxZoom: 15, duration: animate ? 400 : 0 });
   };
 
   function drawRoute(map, geo) {
     const set = (id, features) => map.getSource(id).setData({ type: "FeatureCollection", features });
     set("rt-lines", geo.lines);
     set("rt-stops", geo.stops);
+  }
+
+  // Eigener Standort live (blauer Punkt, wie auf der Live-Karte). Hat der Browser den Zugriff schon erlaubt, erscheint er von selbst, sonst erst
+  // auf Tipp auf den Knopf (kein ungefragter Dialog). Die Position bleibt im Browser und geht nirgends hin.
+  function addLocate(map, refit) {
+    if (!root.isSecureContext || !("geolocation" in navigator)) return; // das Browser-API gibt es nur ueber HTTPS
+    const ctrl = new maplibregl.GeolocateControl({
+      positionOptions: { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 },
+      fitBoundsOptions: { maxZoom: 12 }, // weit heraus: Standort mit Umgebung und Route statt nur die Strasse
+      trackUserLocation: true,
+      showUserHeading: true,
+      showAccuracyCircle: true,
+    });
+    map.addControl(ctrl, "bottom-right"); // oben sitzen die START- und ZIEL-Schilder
+    // 1 = Zugriff verweigert, 2 = kein Signal, 3 = Zeitueberschreitung
+    ctrl.on("error", (e) => announce({ 1: "Standortzugriff verweigert", 2: "Standort nicht verfügbar", 3: "Standort: Zeitüberschreitung" }[e.code] || "Standort nicht verfügbar"));
+    navigator.permissions?.query({ name: "geolocation" }).then((p) => {
+      if (p.state !== "granted") return;
+      ctrl.once("geolocate", refit); // der Punkt erscheint, die Karte bleibt auf der Route statt zum Standort zu springen
+      ctrl.trigger();
+    }).catch(() => {});
   }
 
   function createRouteMap(h, geo) {
@@ -950,7 +1032,7 @@
       const mark = (p, text, cls) => {
         if (!p) return;
         const el = node("div", "map-flag " + cls, text);
-        new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.x, p.y]).addTo(map);
+        new maplibregl.Marker({ element: el, anchor: "bottom", offset: [0, -FLAG_LIFT] }).setLngLat([p.x, p.y]).addTo(map);
       };
       loadPlaces().then((places) => {
         if (h.map !== map) return;
@@ -974,6 +1056,7 @@
       mark(geo.last, "ZIEL", "end");
       drawRoute(map, geo);
       fitRoute(map, geo, false);
+      addLocate(map, () => fitRoute(map, geo, false));
       // Quellenangabe (OSM) bleibt erreichbar, ist aber eingeklappt; MapLibre klappt sie im Kompaktmodus beim Start selbst auf
       const collapse = () => {
         const a = h.box.querySelector(".maplibregl-ctrl-attrib");
@@ -1027,18 +1110,24 @@
     [...routeMaps.keys()].filter((k) => !keepKeys.has(k)).forEach(dropRouteMap);
   }
 
+  // Stern rechts oben in der Kopfzeile (ausserhalb des Kopf-Knopfs, Knoepfe duerfen nicht verschachtelt sein)
+  function saveStar(r, ri) {
+    const saved = isSaved(r);
+    const btn = node("button", "trip-star" + (saved ? " on" : ""));
+    btn.type = "button";
+    btn.setAttribute("aria-pressed", String(saved));
+    btn.setAttribute("aria-label", saved ? "Gemerkte Reise vergessen" : "Diese Reise merken");
+    btn.title = saved ? "Gemerkt – zum Vergessen tippen" : "Diese Reise merken";
+    btn.append(icon(saved ? "starFill" : "star"));
+    btn.addEventListener("click", () => (saved ? forgetSaved() : saveRoute(ri)));
+    return btn;
+  }
+
   function tripBody(r, minTransfer, ctx) {
     const body = node("div", "trip-body");
     body._mapBox = node("div", "route-map");
     body._mapBox.hidden = true;
     body.append(body._mapBox);
-    const saved = isSaved(r);
-    const save = node("div", "save-row");
-    const saveBtn = node("button", "link", saved ? "★ Gemerkt – vergessen" : "☆ Diese Reise merken");
-    saveBtn.type = "button";
-    saveBtn.addEventListener("click", () => (saved ? forgetSaved() : saveRoute(ctx.ri)));
-    save.append(saveBtn);
-    body.append(save);
     if (r.custom) {
       const autos = r.custom.picks.some((pick) => pick.auto), manual = r.custom.picks.some((pick) => !pick.auto);
       if (autos) {
@@ -1070,18 +1159,23 @@
         if (!between) line.append(walkRow(leg, prev === null));
         return;
       }
-      if (leg.transfer) line.append(transferRow(leg.transfer, prev, leg, minTransfer, ctx));
-      line.append(rideCard(leg, i, ctx));
+      if (stayed(r.legs, i)) return; // steckt schon in der Karte davor
+      if (leg.transfer) line.append(transferRow(leg.transfer.stay ? { ...leg.transfer, stay: false } : leg.transfer, prev, leg, minTransfer, ctx)); // Teil faellt aus: echter Umstieg
+      let shown = leg;
       prev = leg;
+      for (let j = i + 1; j < r.legs.length && (!r.legs[j].line || stayed(r.legs, j)); j++) {
+        if (r.legs[j].line) shown = joinRide(shown, (prev = r.legs[j]));
+      }
+      line.append(rideCard(shown, i, ctx));
     });
-    body.append(line);
+    body.append(line, shareButton(r));
     body._alts = ctx.alts;
     return body;
   }
 
   // ---- Seite ----
 
-  const state = { data: null, open: new Set([0]), controller: null, busy: false, fetchedAt: 0, lastTry: 0, last: null, refreshError: "", altOpen: new Set(), stopsOpen: new Set(), courseOpen: new Set(), ignore: new Set(), saved: null, lastLevel: "", sig: "", altError: null, rerouting: false };
+  const state = { data: null, open: new Set([0]), controller: null, busy: false, fetchedAt: 0, lastTry: 0, last: null, refreshError: "", altOpen: new Set(), stopsOpen: new Set(), courseOpen: new Set(), ignore: new Set(), saved: null, lastLevel: "", sig: "", altError: null, rerouting: false, paging: "", pageNote: {}, keepClosed: false };
   let fields = null;
 
   const nowLocalInput = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -1089,6 +1183,13 @@
   // Mindest-Puenktlichkeit: Stufen des Reglers in Prozent (0 = aus); Verbindungen darunter werden ausgeblendet
   const PUNCT_STEPS = [0, 50, 60, 70, 80, 90];
   const minPunct = () => PUNCT_STEPS[Number($("punct").value) || 0] || 0;
+  // Verkehrsmittel-Filter: abgewaehlte Chips (data-mode = Modus-Buchstaben des Servers) gehen als "no" an /api/route
+  const modeChips = () => [...document.querySelectorAll(".mode-chip")];
+  const excludedModes = () => modeChips().filter((b) => b.getAttribute("aria-pressed") === "false").map((b) => b.dataset.mode).join("");
+  const modesLabel = () => {
+    const off = modeChips().filter((b) => b.getAttribute("aria-pressed") === "false").map((b) => b.textContent.trim());
+    return off.length ? "ohne " + off.join(", ") : "alle";
+  };
   const punctLabel = (v) => (v ? `mind. ${v} %` : "egal");
   const ontimeOf = (r, t) => {
     const rel = r.reliability || {};
@@ -1167,7 +1268,7 @@
       const b = node("button", "alt-item");
       b.type = "button";
       const t = node("span", "alt-t", hhmm(alt.real));
-      const meta = node("span", "alt-m", alt.delayMin ? `Plan ${hhmm(alt.planned)} · ${signed(alt.delayMin)} min` : `in ${dur(minutesFromNow(alt.real))}`);
+      const meta = node("span", "alt-m", alt.delayMin ? `${signed(alt.delayMin)} min` : `in ${dur(minutesFromNow(alt.real))}`);
       // Ankunft: spaetere Fahrt derselben Linie braucht die geplante Fahrzeit der gezeigten Fahrt (die genaue Ankunft liefert die Auswahl)
       const rideS = known(leg.dep) && known(leg.arr) ? leg.arr - leg.dep : null;
       const arrive = rideS === null ? null : alt.real + rideS;
@@ -1237,6 +1338,7 @@
   }
 
   // Gewaehlte Abfahrten nacheinander auf eine Verbindung anwenden (jede neu berechnet den Rest)
+  const PICK_GONE = "Die gewählte Abfahrt ist nicht mehr verfügbar, die ursprüngliche Verbindung wird angezeigt.";
   async function applyPicks(route, picks) {
     let current = route;
     const done = [];
@@ -1259,7 +1361,7 @@
       try {
         fresh.routes[at] = await applyPicks(fresh.routes[at], old.custom.picks.filter((pick) => !pick.auto));
       } catch (e) {
-        state.refreshError = "Die gewählte Abfahrt ist nicht mehr verfügbar, die ursprüngliche Verbindung wird angezeigt.";
+        state.refreshError = PICK_GONE;
       }
     }
   }
@@ -1277,7 +1379,7 @@
       if (feeder && tr && !tr.stay && known(feeder.arrDelayMin) && !feeder.cancelled && known(feeder.arr)) {
         const walk = tr.walkMin || 0;
         const base = tr.waitMin - Math.max(walk, t);
-        if (base + (leg.depDelayMin || 0) - feeder.arrDelayMin <= 0) {
+        if (base + (leg.depDelayMin || 0) - feeder.arrDelayMin < 0) { // verpasst erst, wenn die Verspaetung die Reserve uebersteigt (0 min Reserve ist erreichbar)
           return { kind: "missed", index: i, leg, feeder, base, station: leg.from.name, notBefore: feeder.arr + feeder.arrDelayMin * 60 + Math.max(walk, t) * 60 };
         }
       }
@@ -1344,6 +1446,68 @@
     }
   }
 
+  // ---- Als App auf den Startbildschirm: Chrome/Android fragt per Ereignis, iOS kennt nur den Weg ueber "Teilen" ----
+
+  function installHint() {
+    const bar = $("install"), go = $("install-go");
+    const app = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+    if (app || !matchMedia("(pointer: coarse)").matches || store.get("hvv.installHint") === "off") return;
+    const show = (text) => {
+      $("install-text").textContent = text;
+      bar.hidden = false;
+    };
+    $("install-no").addEventListener("click", () => {
+      bar.hidden = true;
+      store.set("hvv.installHint", "off");
+    });
+    let offer = null;
+    addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      offer = e;
+      go.hidden = false;
+      show("Als App auf den Startbildschirm legen, ohne Browserleiste.");
+    });
+    go.addEventListener("click", async () => {
+      offer.prompt();
+      await offer.userChoice;
+      bar.hidden = true;
+    });
+    // iPadOS meldet sich als Mac, hat aber Touch
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+      show("Als App auf den Startbildschirm: unten auf „Teilen“ tippen, dann „Zum Home-Bildschirm“.");
+    }
+  }
+
+  // ---- Push: der Server beobachtet die gemerkte Reise und meldet Ausfall, verpassten Anschluss und Verspaetung, auch bei geschlossener App ----
+
+  const pushCapable = () => "serviceWorker" in navigator && "PushManager" in root && typeof Notification !== "undefined";
+  const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  let pushKey = null; // oeffentlicher Schluessel des Servers; null: dort ist Push nicht eingerichtet
+  let pushOn = false;
+
+  // Gleicht Abo und Server mit der gemerkten Reise ab: gemerkt = beobachten, vergessen = nicht mehr
+  async function pushSync() {
+    if (!pushCapable() || Notification.permission !== "granted") return;
+    try {
+      pushKey = pushKey || (await getJson("/api/push/key")).key;
+      const reg = await navigator.serviceWorker.register("sw.js");
+      await navigator.serviceWorker.ready;
+      const sv = state.saved;
+      // Mit eigener Abfahrt (picks) weicht die Reise von der ab, die der Server sehen wuerde: dann keine Meldungen
+      const watch = !!sv && !sv.picks.length;
+      const existing = await reg.pushManager.getSubscription();
+      if (!watch && !existing) return; // nichts zu beobachten und nichts abonniert
+      const sub = existing || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) }));
+      if (watch) {
+        await postJson("/api/push/watch", { subscription: sub.toJSON(), from: placeParam(sv.from), to: placeParam(sv.to), key: sv.key, dep: sv.plannedDep, arr: Math.max(sv.plannedArr || 0, sv.realArrAtSave || 0), minT: minTransfer() });
+      } else await postJson("/api/push/unwatch", { endpoint: sub.endpoint });
+      if (watch !== pushOn) {
+        pushOn = watch;
+        if (state.data) renderResults();
+      }
+    } catch (e) { /* Push ist ein Zusatz: ohne ihn laeuft die Seite weiter */ }
+  }
+
   // ---- Reise merken: beim naechsten Besuch wieder da, mit aktuellen Zeiten und Hinweisen ----
 
   const SAVED_KEY = "hvv.saved";
@@ -1360,7 +1524,10 @@
       return null;
     }
   }
-  const persistSaved = () => store.set(SAVED_KEY, state.saved ? JSON.stringify(state.saved) : "");
+  const persistSaved = () => {
+    store.set(SAVED_KEY, state.saved ? JSON.stringify(state.saved) : "");
+    pushSync();
+  };
 
   function saveRoute(ri) {
     const r = state.data.routes[ri];
@@ -1399,6 +1566,23 @@
     return q.get("from") === placeParam(sv.from) && q.get("to") === placeParam(sv.to);
   };
 
+  // Eine schon begonnene Verbindung nennt die Suche nicht mehr: Ausfall und Verspaetung der restlichen Fahrten von der Abfahrtstafel (wie push.py)
+  async function followLegs(r) {
+    const now = Date.now() / 1000;
+    const ahead = r.legs.filter((leg) => leg.line && leg.from.id && known(leg.dep) && leg.dep + (leg.depDelayMin || 0) * 60 >= now);
+    await Promise.all(ahead.map(async (leg) => {
+      try {
+        const params = new URLSearchParams({ station: leg.from.id, line: leg.line, dir: leg.direction || "", after: String(Math.floor(leg.dep - 60)), n: "8", all: "1" });
+        const dep = (await getJson(`/api/alternatives?${params}`)).alternatives.find((d) => Math.abs(d.planned - leg.dep) < 60);
+        if (!dep) return;
+        leg.cancelled = dep.cancelled;
+        if (known(dep.delayMin)) leg.depDelayMin = leg.arrDelayMin = dep.delayMin; // Ankunft mit der Abfahrtsverspaetung geschaetzt
+      } catch (e) { /* dann bleibt der gemerkte Stand */ }
+    }));
+    const rides = r.legs.filter((leg) => leg.line);
+    if (ahead.length && known(r.plannedArr)) r.realArr = r.plannedArr + (rides[rides.length - 1].arrDelayMin || 0) * 60;
+  }
+
   // Gemerkte Reise in neue Ergebnisse einsetzen: nach oben holen; ist sie nicht mehr dabei, zeigt der gemerkte Stand
   async function adoptSaved(data) {
     const sv = state.saved;
@@ -1408,6 +1592,7 @@
       const old = JSON.parse(JSON.stringify(sv.snapshot));
       old.key = sv.key;
       old.stale = true;
+      await followLegs(old);
       data.routes.unshift(old);
       return;
     }
@@ -1447,8 +1632,8 @@
       const next = upcoming[0];
       title = next ? `Als Nächstes: ${next.leg.line} ab ${where(next.leg)} um ${hhmm(next.dep)} (in ${dur(Math.max(0, Math.round((next.dep - now) / 60)))})` : "Unterwegs";
     } else if (active.leg.line) {
-      title = `Unterwegs: ${active.leg.line} Richtung ${active.leg.direction || "–"}`;
       const onward = r.legs.slice(r.legs.indexOf(active.leg) + 1).find((l) => l.line);
+      title = `Unterwegs: ${active.leg.line} Richtung ${(onward && stayed(r.legs, r.legs.indexOf(onward)) ? onward : active.leg).direction || "–"}`;
       if (onward && onward.transfer && onward.transfer.stay) {
         lines.push(`Nicht aussteigen in ${active.leg.to.name}: Die ${onward.line} fährt weiter bis ${onward.to.name}`);
       } else {
@@ -1491,11 +1676,14 @@
     box.append(node("strong", "", st.title));
     st.lines.forEach((text) => box.append(node("div", "", text)));
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
-      const ask = node("button", "link", "Bei Störungen benachrichtigen");
+      const ask = node("button", "link", "Bei Umstieg und Verspätung benachrichtigen");
       ask.type = "button";
-      ask.addEventListener("click", () => Notification.requestPermission().then(() => renderResults()));
-      box.append(ask, node("span", "hint", " (nur solange die Seite geöffnet ist)"));
-    }
+      ask.addEventListener("click", () => Notification.requestPermission().then((answer) => {
+        if (answer === "granted") pushSync();
+        renderResults();
+      }));
+      box.append(ask, node("span", "hint", pushKey ? " (auch bei geschlossener App)" : " (nur solange die Seite geöffnet ist)"));
+    } else if (pushOn) box.append(node("div", "hint", "Du wirst kurz vor Abfahrt, Umstieg und Ankunft erinnert und ab 1 min Verspätung, bei Ausfall und verpasstem Anschluss benachrichtigt."));
     if (LEVEL_RANK[st.level] > LEVEL_RANK[state.lastLevel || "ok"] && document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
         new Notification(`HVV: ${st.title}`, { body: st.lines.slice(0, 2).join(" · "), tag: "hvv-saved" });
@@ -1534,6 +1722,91 @@
     return search();
   }
 
+  // ---- Verbindung teilen: lesbarer Link im Stil des HVV (?start=...&destination=...&date=...&time=...). Er nennt nur Start- und Zielhaltestelle
+  // (erste Einstiegs- und letzte Ausstiegshaltestelle), nie eine Adresse oder Koordinate, dazu gewaehlte Abfahrten und Filter, damit der Empfaenger
+  // genau diese Verbindung sieht. Nichts liegt auf dem Server. ----
+
+  const pad = (n) => String(n).padStart(2, "0");
+  function shareData(r, min, off, ignore) {
+    const rides = r.legs.filter((l) => l.line);
+    if (!rides.length || !rides[0].from.id || !rides[rides.length - 1].to.id) return null;
+    const lead = r.legs.indexOf(rides[0]);
+    const stop = (s) => ({ id: s.id, name: s.name, city: s.city });
+    const start = (r.custom ? r.custom.orig : r).legs.find((l) => l.line).dep; // Suchzeit und Schluessel gehoeren zur urspruenglichen Verbindung, nicht zur gewaehlten Alternative
+    // gewaehlte Abfahrten: Abschnittsnummer ab der ersten Fahrt (ein Fussweg am Anfang zaehlt nicht mit) und Plan-Abfahrt
+    const picks = r.custom ? r.custom.picks.map((p) => `${p.index - lead}:${p.planned}`).join(",") : "";
+    return { from: stop(rides[0].from), to: stop(rides[rides.length - 1].to), dep: start, lines: r.key.slice(r.key.indexOf("|") + 1), picks, min, off, ignore };
+  }
+  function shareQuery(d) {
+    const day = new Date(d.dep * 1000);
+    const pairs = [
+      ["execute", "true"],
+      ["start", d.from.name], ["startCity", d.from.city], ["startType", "STATION"], ["startId", d.from.id],
+      ["destination", d.to.name], ["destinationCity", d.to.city], ["destinationType", "STATION"], ["destinationId", d.to.id],
+      ["date", `${pad(day.getDate())}.${pad(day.getMonth() + 1)}.${day.getFullYear()}`], ["time", hhmm(d.dep)], ["timeIsDeparture", "1"],
+      ["lines", d.lines], ["picks", d.picks], ["transfer", d.min], ["exclude", d.off], ["ignore", d.ignore ? "1" : ""],
+    ];
+    // wie beim HVV bleiben ":" und "," lesbar
+    return "?" + pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v).replace(/%3A/gi, ":").replace(/%2C/gi, ",")}`).join("&");
+  }
+  const shareUrl = (r) => location.origin + "/" + shareQuery(shareData(r, minTransfer(), excludedModes(), state.ignore.has(r.key)));
+
+  // Der Link kommt von aussen: Texte kuerzen, IDs, Datum, Zeit und Zahlen in erwarteten Grenzen pruefen. Ohne "start" und "destination" null.
+  // Auch ein Link vom HVV (ohne startId/destinationId) geht: die Orte werden dann per Name gesucht.
+  function decodeShare(search) {
+    const q = new URLSearchParams(search);
+    const text = (k) => (q.get(k) || "").trim().slice(0, 200);
+    const stop = (name, city, id) => {
+      if (!name) return null;
+      if (/^[\w:.-]{1,40}$/.test(id)) return { place: { type: "STATION", id, name, label: name } };
+      return { text: city && !name.includes(city) ? `${name}, ${city}` : name };
+    };
+    const from = stop(text("start"), text("startCity"), text("startId")), to = stop(text("destination"), text("destinationCity"), text("destinationId"));
+    if (!from || !to) return null;
+    const [, dd, mm, yyyy] = text("date").match(/^(\d{2})\.(\d{2})\.(\d{4})$/) || [], [, hh, mi] = text("time").match(/^(\d{2}):(\d{2})$/) || [];
+    const at = yyyy && hh ? new Date(+yyyy, +mm - 1, +dd, +hh, +mi) : null;
+    const valid = at && at.getDate() === +dd && at.getHours() === +hh; // 31.02. oder 25:00 sind keine Zeit
+    const lines = text("lines"), picks = text("picks"), transfer = Number(q.get("transfer")), exclude = text("exclude");
+    return {
+      from, to,
+      when: valid ? `${yyyy}-${mm}-${dd}T${hh}:${mi}` : "",
+      arrive: q.get("timeIsDeparture") === "0",
+      key: valid && lines ? `${at.getTime() / 1000}|${lines}` : null,
+      picks: /^\d{1,2}:\d{9,11}(,\d{1,2}:\d{9,11}){0,7}$/.test(picks) ? picks.split(",").map((x) => ({ index: Number(x.split(":")[0]), planned: Number(x.split(":")[1]) })) : [],
+      min: q.get("transfer") !== null && Number.isInteger(transfer) && transfer >= 0 && transfer <= 5 ? transfer : null,
+      off: /^[BXSURZ]{0,6}$/.test(exclude) ? exclude : "",
+      ignore: q.get("ignore") === "1",
+      execute: q.get("execute") === "true",
+    };
+  }
+
+  // Text zum Link mit den echten Zeiten wie in der App ("21:05 (+2 min)"); nur Haltestellen, keine Adresse
+  const realAt = (ts, delayMin) => hhmm(ts + (delayMin || 0) * 60) + (delayMin ? ` (${signed(delayMin)} min)` : "");
+  function shareText(r) {
+    const rides = r.legs.filter((l) => l.line), first = rides[0], last = rides[rides.length - 1];
+    return `${first.from.name} → ${last.to.name}, ${realAt(first.dep, first.depDelayMin)} → ${realAt(last.arr, last.arrDelayMin)}`;
+  }
+
+  function shareButton(r) {
+    if (!shareData(r)) return document.createDocumentFragment(); // ohne Fahrt (nur Fussweg) gibt es nichts zu teilen
+    const btn = node("button", "link share", "Verbindung teilen");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const url = shareUrl(r);
+      const text = shareText(r);
+      try {
+        if (navigator.share) return await navigator.share({ title: "HVV-Verbindung", text, url });
+        await navigator.clipboard.writeText(url);
+        btn.textContent = "Link kopiert";
+        setTimeout(() => (btn.textContent = "Verbindung teilen"), 2000);
+        announce("Link kopiert");
+      } catch (e) {
+        if (!e || e.name !== "AbortError") root.prompt("Link zum Kopieren:", url); // Teilen abgebrochen: nichts weiter; ohne Zwischenablage: Link zum Selbstkopieren
+      }
+    });
+    return btn;
+  }
+
   // ---- Alter der Daten: "vor 12 s", jede Sekunde neu gezaehlt ----
 
   // Fingerabdruck der Verbindungen ohne die Zuverlaessigkeit (die wird bei jedem Abruf neu gewuerfelt und schwankt um Zehntelprozent)
@@ -1553,7 +1826,7 @@
     if (Date.now() - Math.max(state.fetchedAt, state.lastTry) >= AUTO_S * 1000) search(true);
   }
 
-  function ageRow() {
+  function ageRow(withEarlier) {
     const row = node("div", "age");
     row.setAttribute("aria-live", "off"); // der Zaehler darf nicht jede Sekunde vorgelesen werden
     const btn = node("button", "refresh");
@@ -1562,6 +1835,7 @@
     btn.title = "Aktualisieren";
     btn.append(icon("refresh"), node("b", "age-val", ""));
     btn.addEventListener("click", () => search(true));
+    if (withEarlier) row.append(pager("earlier")); // links neben dem Aktualisieren, eine Zeile
     row.append(btn);
     if (state.refreshError) row.append(node("div", "err", state.refreshError));
     return row;
@@ -1614,6 +1888,89 @@
   }
 
   // Der Neuaufbau der Liste darf den Tastaturfokus nicht verlieren (Auto-Aktualisierung alle 30 s)
+  // ---- Frühere und spätere Verbindungen: weitere Suche rund um die gezeigten Abfahrten, Ergebnisse werden ergänzt ----
+
+  // zusaetzliche Suchen ("pages") werden bei jedem Aktualisieren wiederholt, damit die Liste nicht auf die ersten Verbindungen zurueckspringt
+  const berlinInput = (ts) => new Date(ts * 1000).toLocaleString("sv-SE", { timeZone: "Europe/Berlin" }).slice(0, 16).replace(" ", "T");
+  const byDeparture = (a, b) => (a.plannedDep || 0) - (b.plannedDep || 0);
+  const PAGER = { earlier: ["Frühere Verbindungen", "Keine früheren Verbindungen gefunden"], later: ["Spätere Verbindungen", "Keine späteren Verbindungen gefunden"] };
+
+  // Verbindungen aus mehreren Suchen: doppelte (gleicher Schluessel) nur einmal, nach Abfahrt sortiert
+  function mergeRoutes(...lists) {
+    const seen = new Set();
+    return lists.flat().filter((r) => !seen.has(r.key) && seen.add(r.key)).sort(byDeparture);
+  }
+
+  function pager(dir) {
+    const b = node("button", "pager");
+    b.append(icon(dir === "earlier" ? "up" : "down"), node("span", "", state.paging === dir ? "Lade …" : state.pageNote[dir] || PAGER[dir][0]));
+    b.type = "button";
+    b.dataset.dir = dir;
+    b.disabled = !!state.paging;
+    b.addEventListener("click", () => loadMore(dir));
+    return b;
+  }
+
+  async function loadMore(dir) {
+    if (state.paging || state.busy || !state.last || !state.data) return;
+    const last = state.last, old = state.data.routes;
+    state.paging = dir;
+    state.pageNote = {};
+    // nur die Knoepfe aendern, die Liste bleibt unberuehrt (kein Neuaufbau, nichts klappt auf oder zu)
+    document.querySelectorAll(".pager").forEach((b) => {
+      b.disabled = true;
+      if (b.dataset.dir === dir) b.lastElementChild.textContent = "Lade …";
+    });
+    const params = new URLSearchParams(last.params);
+    // spaeter: Abfahrt nach der letzten gezeigten; frueher: Ankunft vor der ersten (die GTI kennt "frueher" nur als Ankunftssuche)
+    if (dir === "later") params.set("when", berlinInput(Math.max(...old.map((r) => r.plannedDep || 0)) + 60));
+    else params.set("when", berlinInput((old[0].plannedArr || old[0].plannedDep) - 60));
+    params.set("arrive", dir === "later" ? "0" : "1");
+    try {
+      const data = await getJson(`/api/route?${params}`);
+      if (state.last !== last) return; // inzwischen neue Suche
+      data.routes.forEach((r) => (r.key = routeKey(r)));
+      const plain = state.data.routes.filter((r) => !r.variantOf);
+      const merged = mergeRoutes(plain, data.routes);
+      if (merged.length === plain.length) state.pageNote[dir] = PAGER[dir][1];
+      else last.pages = [...(last.pages || []), params.toString()];
+      const openKeys = new Set([...state.open].map((i) => old[i] && old[i].key));
+      state.data.routes = merged.flatMap((r) => [r, ...old.filter((v) => v.variantOf === r.key)]);
+      state.open = new Set(state.data.routes.flatMap((r, i) => (openKeys.has(r.key) ? [i] : [])));
+      state.sig = sigOf(merged);
+    } catch (e) {
+      state.pageNote[dir] = `${e.message} – erneut versuchen`;
+    } finally {
+      state.paging = "";
+      state.keepClosed = true; // zugeklappte Verbindungen bleiben zu: aufgeklappt wird nur nach einer neuen Suche die erste
+      try {
+        if (state.data) renderResults();
+      } finally {
+        state.keepClosed = false;
+      }
+    }
+  }
+
+  // ---- Anderer Umstieg: dieselbe erste Fahrt, aber Umstieg an einem anderen Halt (RE5 bis Hbf statt bis Harburg und dort in die S-Bahn) ----
+
+  async function loadVariants(r) {
+    const k = r.legs.findIndex((l) => l.line);
+    if (r.variantsAsked || r.variantOf || r.custom || k < 0 || !r.legs.slice(k + 1).some((l) => l.line)) return;
+    r.variantsAsked = true; // je Antwortobjekt einmal; nach einer geaenderten Aktualisierung gibt es neue Objekte und damit eine neue Suche
+    const last = state.last;
+    try {
+      const res = await postJson("/api/variants", { prefix: r.legs.slice(0, k), leg: r.legs[k], to: new URLSearchParams(last.params).get("to"), before: r.realArr || r.plannedArr });
+      const routes = state.data && state.last === last ? state.data.routes : null;
+      const at = routes ? routes.indexOf(r) : -1;
+      if (at < 0) return;
+      const fresh = res.routes.map((v) => ({ ...v, key: routeKey(v), variantOf: r.key })).filter((v) => !routes.some((x) => x.key === v.key));
+      if (!fresh.length) return;
+      routes.splice(at + 1, 0, ...fresh);
+      state.open = new Set([...state.open].map((i) => (i > at ? i + fresh.length : i)));
+      renderResults();
+    } catch (e) { /* Alternativen sind Beiwerk: ohne sie bleibt die Verbindung wie sie ist */ }
+  }
+
   function renderResults() {
     const out = $("out");
     const active = document.activeElement;
@@ -1621,10 +1978,11 @@
     if (active && out.contains(active)) {
       if (active.classList.contains("trip-head")) keep = { head: [...out.querySelectorAll(".trip-head")].indexOf(active) };
       else if (active.classList.contains("refresh")) keep = { refresh: true };
+      else if (active.classList.contains("pager")) keep = { pager: active.dataset.dir };
     }
     const result = renderResultsNow();
     if (keep) {
-      const target = keep.refresh ? out.querySelector(".refresh") : out.querySelectorAll(".trip-head")[keep.head];
+      const target = keep.pager ? out.querySelector(`.pager[data-dir="${keep.pager}"]`) : keep.refresh ? out.querySelector(".refresh") : out.querySelectorAll(".trip-head")[keep.head];
       if (target) target.focus({ preventScroll: true });
     }
     return result;
@@ -1640,17 +1998,17 @@
     $("when-box").hidden = !data; // Zeitwahl erst nach dem ersten Ergebnis, normalerweise will man live schauen
     if (!data) return;
     if (state.fetchedAt) {
-      out.append(ageRow());
+      out.append(ageRow(data.routes.length > 0));
       tickAge();
     }
     if (!data.routes.length) {
       const m = node("div", "msg");
-      m.append(node("strong", "", "Keine Verbindung gefunden"), document.createTextNode("Bitte Zeit oder Start und Ziel ändern."));
+      m.append(node("strong", "", "Keine Verbindung gefunden"), document.createTextNode(excludedModes() ? "Bitte Verkehrsmittel zulassen oder Zeit, Start und Ziel ändern." : "Bitte Zeit oder Start und Ziel ändern."));
       return out.append(m);
     }
     const t = minTransfer();
     const shown = data.routes.map((r, i) => i).filter((i) => !belowPunct(data.routes[i], t));
-    if (shown.length && !shown.some((i) => state.open.has(i))) state.open.add(shown[0]); // die erste sichtbare Verbindung ist aufgeklappt
+    if (shown.length && !state.keepClosed && !shown.some((i) => state.open.has(i))) state.open.add(shown[0]); // die erste sichtbare Verbindung ist aufgeklappt
     if (shown.length < data.routes.length) {
       const hiddenN = data.routes.length - shown.length;
       const note = node("div", "msg punct-note");
@@ -1665,12 +2023,16 @@
       if (shown.length) out.append(note);
       else return out.append(note);
     }
+    // gleiche erste Fahrt (Linie, Abfahrt, Einstieg) in mehreren Verbindungen: der Umstiegshalt unterscheidet sie
+    const firstRide = (r) => { const l = r.legs.find((x) => x.line); return l ? `${l.line}|${l.dep}|${l.from.id}` : ""; };
+    const sameStart = new Map();
+    data.routes.forEach((r) => sameStart.set(firstRide(r), (sameStart.get(firstRide(r)) || 0) + 1));
     data.routes.forEach((r, i) => {
       if (!shown.includes(i)) return;
-      const trip = node("article", "trip" + (state.open.has(i) ? " open" : "") + (isSaved(r) ? " saved" : ""));
+      const trip = node("article", "trip" + (state.open.has(i) ? " open" : "") + (r.variantOf ? " variant" : "") + (isSaved(r) ? " saved" : ""));
       const banner = isSaved(r) ? statusBanner(r) : null;
       if (banner) trip.append(banner);
-      const head = tripHead(r, t);
+      const head = tripHead(r, t, !!firstRide(r) && sameStart.get(firstRide(r)) > 1);
       head.setAttribute("aria-expanded", String(state.open.has(i)));
       const body = tripBody(r, t, { ri: i, route: r, alts: [] });
       body.hidden = !state.open.has(i);
@@ -1682,21 +2044,42 @@
         if (open) {
           state.open.add(i);
           hydrateAlts(body, i, r);
+          loadVariants(r);
           showRouteMap(body, r);
+          fitStats(); // die Statistikzeile war zugeklappt und hatte keine Breite
           trip.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); // aufgeklappte Verbindung fuellt den Bildschirm
         } else {
           state.open.delete(i);
           dropRouteMap(r.key);
         }
       });
-      trip.append(head, body);
+      const headBox = node("div", "trip-headbox");
+      headBox.append(head, saveStar(r, i));
+      trip.append(headBox, body);
       out.append(trip);
       if (state.open.has(i)) {
         hydrateAlts(body, i, r);
+        loadVariants(r);
         showRouteMap(body, r);
       }
     });
+    out.append(pager("later"));
     pruneRouteMaps(new Set(data.routes.filter((_, i) => state.open.has(i) && shown.includes(i)).map((r) => r.key)));
+    fitStats();
+  }
+
+  // Pillen unter der Zeit und die Pünktlichkeitszeile stehen immer in einer Zeile: die Schrift wird so weit verkleinert (--fit), bis sie passt
+  const FIT_MIN = 0.7;
+  function fitLine(host, probe) {
+    host.style.removeProperty("--fit");
+    for (let f = 1; probe.scrollWidth > probe.clientWidth + 1 && f > FIT_MIN; ) {
+      f = Math.max(FIT_MIN, Math.round((f - 0.03) * 100) / 100);
+      host.style.setProperty("--fit", String(f));
+    }
+  }
+  function fitStats() {
+    document.querySelectorAll(".trip-foot").forEach((el) => fitLine(el, el));
+    document.querySelectorAll(".stat").forEach((el) => el.firstElementChild && fitLine(el, el.firstElementChild));
   }
 
   function showMessage(title, text, retry) {
@@ -1728,6 +2111,7 @@
   }
 
   let whenTouched = false;
+  let sharedTrip = null; // Verbindung aus einem geteilten Link: nach der ersten Suche mit den geteilten Abfahrten aufklappen
   let showWhenSummary = () => {};
 
   // refresh = true: dieselbe Suche noch einmal (Start/Ziel/Zeitbezug wie zuletzt), Ergebnisse bleiben sichtbar und aufgeklappt
@@ -1758,8 +2142,10 @@
           params.set("when", $("when").value);
         }
         const data = await getJson(`/api/route?${params}`, signal);
+        const pages = await Promise.all((state.last.pages || []).map((q) => getJson(`/api/route?${q}`, signal)));
         const fresh = { ...data, from: state.last.from, to: state.last.to };
-        fresh.routes.forEach((r) => (r.key = routeKey(r)));
+        [data, ...pages].forEach((d) => d.routes.forEach((r) => (r.key = routeKey(r))));
+        fresh.routes = mergeRoutes(...[data, ...pages].map((d) => d.routes));
         const previous = state.data.routes;
         const sig = sigOf(fresh.routes);
         state.last.params = params.toString();
@@ -1801,27 +2187,46 @@
       if (!whenTouched || !$("when").value) $("when").value = nowLocalInput();
       const params = new URLSearchParams({ from: placeParam(from), to: placeParam(to), arrive: document.querySelector('.seg [aria-checked="true"]').dataset.arrive });
       params.set("when", $("when").value);
+      if (excludedModes()) params.set("no", excludedModes());
       const data = await getJson(`/api/route?${params}`, signal);
+      state.pageNote = {};
       state.data = { ...data, from: from.label, to: to.label };
       state.data.routes.forEach((r) => (r.key = routeKey(r)));
       state.sig = sigOf(state.data.routes);
+      prefetchMapLib();
       state.altOpen.clear();
       state.stopsOpen.clear();
       state.courseOpen.clear();
       state.altError = null;
-      state.last = { params: params.toString(), from: from.label, to: to.label, fromPlace: from, toPlace: to };
+      state.last = { params: params.toString(), from: from.label, to: to.label, fromPlace: from, toPlace: to, pages: [] };
+      let pickGone = false;
+      if (sharedTrip) {
+        if (sharedTrip.ignore) state.ignore.add(sharedTrip.key);
+        const at = state.data.routes.findIndex((r) => r.key === sharedTrip.key);
+        if (at >= 0 && sharedTrip.picks.length) {
+          const route = state.data.routes[at], lead = route.legs.findIndex((l) => l.line);
+          try {
+            state.data.routes[at] = await applyPicks(route, sharedTrip.picks.map((p) => ({ index: p.index + lead, planned: p.planned })));
+          } catch (e) {
+            pickGone = true;
+          }
+        }
+      }
       await adoptSaved(state.data);
       await autoFixAll(state.data);
       state.fetchedAt = Date.now();
-      state.refreshError = "";
-      state.open = new Set([0]);
+      state.refreshError = pickGone ? PICK_GONE : "";
+      const shared = sharedTrip ? state.data.routes.findIndex((r) => r.key === sharedTrip.key) : -1;
+      sharedTrip = null;
+      state.open = new Set([Math.max(0, shared)]);
       renderResults();
       const n = state.data.routes.length;
       announce(n ? `${n} ${n === 1 ? "Verbindung" : "Verbindungen"} gefunden` : "Keine Verbindung gefunden");
       // Fokus zu den Ergebnissen: das Tastaturfeld schliesst sich, Tastatur und Screenreader beginnen bei der ersten Verbindung
-      const first = $("out").querySelector(".trip-head") || $("out");
+      const first = $("out").querySelector(".trip.open .trip-head") || $("out").querySelector(".trip-head") || $("out");
       first.focus({ preventScroll: true });
-      if ($("out").getBoundingClientRect().top > innerHeight * 0.55) $("out").scrollIntoView({ block: "start", behavior: reduceMotion() ? "auto" : "smooth" });
+      // die Eingabemaske wird nach der Suche nicht mehr gebraucht: Oberkante der Ergebnisse an den oberen Rand (bei geteiltem Link die geteilte Verbindung)
+      (shared > 0 ? first : $("out")).scrollIntoView({ block: "start", behavior: reduceMotion() ? "auto" : "smooth" });
     } catch (e) {
       if (e && e.name === "AbortError") return;
       if (again) {
@@ -1898,6 +2303,26 @@
     if (savedPunct !== null && /^[0-5]$/.test(savedPunct)) $("punct").value = savedPunct;
     const showPunct = () => ($("punct-val").textContent = punctLabel(minPunct()));
     showPunct();
+    const savedModes = store.get("hvv.noModes");
+    modeChips().forEach((b) => {
+      b.querySelector(".mi").innerHTML = ICONS[b.querySelector(".mi").dataset.icon];
+      if (savedModes && savedModes.split(",").includes(b.dataset.mode)) b.setAttribute("aria-pressed", "false");
+      b.addEventListener("click", () => {
+        const on = b.getAttribute("aria-pressed") === "true";
+        if (on && modeChips().filter((c) => c.getAttribute("aria-pressed") === "true").length === 1) return; // mindestens ein Verkehrsmittel bleibt
+        b.setAttribute("aria-pressed", String(!on));
+        store.set("hvv.noModes", modeChips().filter((c) => c.getAttribute("aria-pressed") === "false").map((c) => c.dataset.mode).join(","));
+        $("modes-val").textContent = modesLabel();
+        if (!state.last) return;
+        const params = new URLSearchParams(state.last.params);
+        if (excludedModes()) params.set("no", excludedModes());
+        else params.delete("no");
+        state.last.params = params.toString();
+        state.last.pages = []; // frueher/spaeter geladene Verbindungen kennen den Filter nicht
+        search(true); // gleiche Suche mit neuem Filter
+      });
+    });
+    $("modes-val").textContent = modesLabel();
     $("punct").addEventListener("input", () => {
       showPunct();
       store.set("hvv.minPunct", $("punct").value);
@@ -1918,6 +2343,7 @@
       tickAge();
       autoRefresh();
     }, 1000);
+    window.addEventListener("resize", () => requestAnimationFrame(fitStats));
     document.addEventListener("visibilitychange", () => {
       tickAge();
       autoRefresh(); // zurueck im Tab: sofort neu abrufen, wenn der Stand alt ist
@@ -1934,11 +2360,37 @@
       };
       if (scheme.addEventListener) scheme.addEventListener("change", changed);
     }
+    installHint();
     state.saved = loadSaved();
-    if (state.saved) {
+    const link = new URLSearchParams(location.search);
+    const shared = decodeShare(location.search);
+    if (link.has("start") || link.has("destination")) history.replaceState(null, "", location.pathname); // ein Neuladen oder Merken der Seite soll nicht wieder die fremde Suche starten
+    if (shared) {
+      fields.from.set(shared.from.place, shared.from.text);
+      fields.to.set(shared.to.place, shared.to.text);
+      whenTouched = !!shared.when;
+      if (shared.when) $("when").value = shared.when;
+      pick(seg[shared.arrive ? 1 : 0]);
+      // Filter des Absenders nur fuer diese Ansicht (nicht gespeichert); die geteilte Verbindung darf nicht am Puenktlichkeitsfilter haengen
+      if (shared.min !== null) $("min").value = String(shared.min);
+      showMin();
+      const keep = modeChips().filter((b) => !shared.off.includes(b.dataset.mode));
+      if (keep.length) modeChips().forEach((b) => b.setAttribute("aria-pressed", String(keep.includes(b))));
+      $("modes-val").textContent = modesLabel();
+      $("punct").value = "0";
+      showPunct();
+      if (shared.execute) {
+        sharedTrip = shared;
+        search();
+      }
+    } else if (state.saved) {
       const sv = state.saved;
       if (Date.now() / 1000 > Math.max(sv.plannedArr || 0, sv.realArrAtSave || 0) + 30 * 60) forgetSaved(); // Reise ist laengst vorbei
       else restoreSaved(sv);
+    }
+    if (pushCapable()) {
+      getJson("/api/push/key").then((d) => (pushKey = d.key), () => {}); // nur fuer den Hinweistext am Knopf
+      pushSync(); // Abo und Server wieder abgleichen (Reise vom letzten Besuch)
     }
     getJson("/api/colors").then((c) => Object.assign(COLORS, c)).catch(() => {});
   }
@@ -1947,5 +2399,5 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
     else init();
   }
-  root.HvvRoute = { placeParam, lineColor, tone, delayClass, signed, minLabel, recents, ageText, dur, findProblem, tripStatus, reasonText, state, routeKey };
+  root.HvvRoute = { stayed, joinRide, joinCourses, decodeShare, shareData, shareQuery, shareText, placeParam, lineColor, tone, delayClass, signed, minLabel, recents, ageText, dur, findProblem, tripStatus, reasonText, state, routeKey, mergeRoutes };
 })(typeof self !== "undefined" ? self : this);

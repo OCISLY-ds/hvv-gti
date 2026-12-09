@@ -1,7 +1,8 @@
 import math
 import unittest
 
-from hvv_gti.stationctx import Context, building_height, poi_class
+from hvv_gti.planer.stationctx import Context, building_height, poi_class, road_profile, roof
+from hvv_gti.planer.stationmap import structure
 
 LON0, LAT0 = 10.0, 53.55
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 110574
@@ -73,6 +74,27 @@ class ContextTests(unittest.TestCase):
         self.assertEqual([g["k"] for g in m["green"]], ["park"])
         self.assertEqual(len(m["water"]), 1)
         self.assertEqual([(p["n"], p["k"]) for p in m["pois"]], [("Hbf/Steintor", "bus"), ("Kaffee", "food")])  # Bus zuerst, doppelter Name nur einmal, Bank kein Ort
+
+    def test_roof_shapes_and_the_gabled_guess(self):
+        self.assertEqual(roof({"roof:shape": "double_saltbox", "roof:height": "3", "height": "14"}), {"rs": "gabled", "rh": 3.0, "hx": 1})
+        self.assertEqual(roof({"roof:shape": "skillion", "roof:direction": "SW"})["rd"], 225)
+        self.assertEqual(roof({"roof:shape": "round", "roof:orientation": "across"}), {"rs": "round", "ro": 1})
+        self.assertEqual(roof({"roof:levels": "1"}), {"rs": "gabled", "rh": 2.5})  # keine Form getaggt, aber Dachgeschoss
+        self.assertEqual(roof({"roof:shape": "flat", "roof:levels": "1"}), {})  # flach ist ausdruecklich flach
+        self.assertEqual(roof({}), {})
+
+    def test_road_profile_lanes_bike_lanes_and_one_way_mirroring(self):
+        self.assertEqual(road_profile({"lanes": "3", "oneway": "yes", "cycleway:right": "lane", "turn:lanes": "left|through|through;right"}), {"ln": 3, "ow": 1, "cr": "l", "tl": "left|through|through;right"})
+        self.assertEqual(road_profile({"cycleway:both": "track", "turn:lanes:forward": "through", "turn:lanes:backward": "left|through"}), {"cl": "t", "cr": "t", "tl": "through", "tb": "left|through"})
+        self.assertEqual(road_profile({"cycleway": "no", "cycleway:left": "separate"}), {})
+        m = model(way(1, {"highway": "secondary", "oneway": "-1", "cycleway:right": "lane"}, [(0, 0), (50, 0)]))
+        self.assertEqual(m["roads"][0]["cl"], "l")  # Radstreifen rechts in Fahrtrichtung: nach dem Drehen links der Zeichenrichtung
+        self.assertGreater(m["roads"][0]["g"][0][0], m["roads"][0]["g"][1][0])  # gegen die Zeichenrichtung gedreht
+
+    def test_structure_flags_bridges_viaducts_and_embankments(self):
+        self.assertEqual(structure({"bridge": "yes", "embankment": "yes"}), {"br": 1, "em": 1})
+        self.assertEqual(structure({"bridge": "viaduct"}), {"br": 2})
+        self.assertEqual(structure({"bridge": "covered"}), {})
 
     def test_poi_classes(self):
         self.assertEqual(poi_class({"shop": "bakery"}), "shop")
