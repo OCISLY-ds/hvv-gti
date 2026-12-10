@@ -55,7 +55,12 @@ def query(sql: str, params: list) -> pd.DataFrame:
 def where(a, table="hvv_stop") -> tuple[str, list]:
     """Filter aus den Argumenten; Werte gehen nur als Parameter in die Abfrage."""
     cond, p = ["delay_s is not null"] if table == "hvv_stop" else ["true"], []
-    for col, val in [("mode", getattr(a, "mode", None)), ("line", a.linie), ("direction", getattr(a, "richtung", None)),
+    mode = getattr(a, "mode", None)
+    if mode and table == "hvv_event":
+        cond.append("line ~ %s")
+        p.append("^(" + "|".join(MODE_LINE[m] for m in mode) + ")")
+        mode = None
+    for col, val in [("mode", mode), ("line", a.linie), ("direction", getattr(a, "richtung", None)),
                      ("station", getattr(a, "station", None)), ("kind", getattr(a, "kind", None))]:
         if val:
             cond.append(f"{col} = any(%s)")
@@ -78,6 +83,8 @@ def where(a, table="hvv_stop") -> tuple[str, list]:
 def title(a, text: str) -> str:
     span = f"{a.von or 'Beginn'} – {a.bis or 'heute'}"
     extra = [f"Linie {', '.join(a.linie)}"] if a.linie else []
+    if getattr(a, "mode", None) and not a.linie:
+        extra.append(", ".join(MODES[m] for m in a.mode))
     if a.wochentage:
         extra.append(" ".join(WEEKDAYS[d - 1] for d in a.wochentage))
     if a.stunden:
@@ -290,12 +297,47 @@ ANALYSEN = {
     "verteilung": (verteilung, "Histogramm der Verspätungen je Linie"),
     "ausfaelle": (ausfaelle, "Ausfallquote je Linie und häufigste Gründe (hvv_sweep_event)"),
 }
-MODES = {"S": "S-Bahn", "U": "U-Bahn", "X": "X-Busse", "R": "RE/RB", "B": "Bus 5", "F": "Faehren"}
+MODES = {"S": "S-Bahn", "U": "U-Bahn", "X": "X-Busse", "R": "RE/RB", "B": "Bus 5", "F": "Fähren"}
+MODE_LINE = {"S": r"S\d", "U": r"U\d", "X": r"X\d", "R": r"R[EB]\d"}  # Ausfaelle: Verkehrsart aus dem Liniennamen
+KATEGORIEN = {"S": "s-bahn", "U": "u-bahn", "R": "regional"}  # Ordner unter analyse/diagramme/
+REPO_DIR = Path(__file__).resolve().parent / "diagramme"
+
+
+def alle(a) -> None:
+    """Jede Analyse einmal je Kategorie nach analyse/diagramme/<kategorie>/, dazu eine README mit allen Bildern (fuer GitHub)."""
+    ziel = Path(a.ziel)
+    span = [*(["--von", a.von] if a.von else []), *(["--bis", a.bis] if a.bis else [])]
+    toc = ["# Auswertungen der Sammler-Daten", "",
+           f"Erzeugt mit `python3 analyse/auswertung.py alle`{' ' + ' '.join(span) if span else ''} am "
+           f"{pd.Timestamp.now(tz='Europe/Berlin'):%d.%m.%Y %H:%M}. Alle Linien der Kategorie, Pünktlichkeit = weniger als 3 min Verspätung.", ""]
+    for mode in a.kategorien:
+        out = ziel / KATEGORIEN[mode]
+        out.mkdir(parents=True, exist_ok=True)
+        toc += [f"## {MODES[mode]}", ""]
+        for name in ANALYSEN:
+            if name == "ausfaelle" and mode not in MODE_LINE:
+                continue
+            try:
+                main([name, "--mode", mode, "--out", str(out / f"{name}.png"), "--dpi", str(a.dpi), *span])
+            except SystemExit as exc:  # keine Daten fuer diese Kategorie: die anderen Bilder trotzdem erzeugen
+                print(f"{MODES[mode]} {name}: {exc}", file=sys.stderr)
+                (out / f"{name}.png").unlink(missing_ok=True)
+            for png in (out / f"{name}.png", out / f"{name}-gruende.png"):
+                if png.exists():
+                    toc += [f"![{MODES[mode]}: {png.stem}]({KATEGORIEN[mode]}/{png.name})", ""]
+    (ziel / "README.md").write_text("\n".join(toc))
+    print(ziel / "README.md")
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="analyse", required=True)
+    p = sub.add_parser("alle", help="alle Analysen je Kategorie (S-Bahn, U-Bahn, RE/RB) nach analyse/diagramme/ fuer das Repo")
+    p.add_argument("--kategorien", nargs="+", choices=KATEGORIEN, default=list(KATEGORIEN))
+    p.add_argument("--ziel", default=str(REPO_DIR))
+    p.add_argument("--von")
+    p.add_argument("--bis")
+    p.add_argument("--dpi", type=int, default=110, help="kleiner als bei Einzelbildern, damit das Repo nicht schnell waechst")
     for name, (_, help_) in ANALYSEN.items():
         p = sub.add_parser(name, help=help_)
         p.add_argument("--linie", nargs="+", help="z. B. S5 U3 X30")
@@ -307,7 +349,9 @@ def main(argv=None) -> None:
         p.add_argument("--min-n", type=int, default=50, help="Gruppen mit weniger Halten weglassen (Standard 50)")
         p.add_argument("--out", help="Zieldatei statt analyse/ausgabe/<analyse>.png")
         p.add_argument("--dpi", type=int, default=150)
-        if name != "ausfaelle":
+        if name == "ausfaelle":
+            p.add_argument("--mode", nargs="+", choices=MODE_LINE, help="Verkehrsart am Liniennamen: " + ", ".join(f"{k} = {MODES[k]}" for k in MODE_LINE))
+        else:
             p.add_argument("--mode", nargs="+", choices=MODES, default=["S", "U"], help=", ".join(f"{k} = {v}" for k, v in MODES.items()) + " (Standard S U)")
             p.add_argument("--richtung", nargs="+", help="Fahrtziel wie in der Datenbank, z. B. Stade")
             p.add_argument("--station", nargs="+", help="Haltestelle(n), z. B. 'Hamburg Hbf'")
@@ -320,7 +364,7 @@ def main(argv=None) -> None:
         if name == "verteilung":
             p.add_argument("--max-min", type=int, default=20)
     a = ap.parse_args(argv)
-    ANALYSEN[a.analyse][0](a)
+    (alle if a.analyse == "alle" else ANALYSEN[a.analyse][0])(a)
 
 
 if __name__ == "__main__":

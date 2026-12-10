@@ -24,6 +24,15 @@ class WhereTest(unittest.TestCase):
         self.assertEqual(params, [["S"], ["S5"], ["departure"], "2026-11-01", [1, 5], 6, 9])
         self.assertNotIn("S5", sql)  # Werte nie im SQL-Text
 
+    def test_cancellations_filter_mode_by_line_name(self):
+        mod = load()
+        a = argparse.Namespace(mode=["R"], linie=None, von=None, bis=None, wochentage=None, stunden=None)
+        sql, params = mod.where(a, "hvv_event")
+        self.assertEqual(sql, "true and line ~ %s")
+        self.assertRegex("RE5", params[0])
+        self.assertRegex("RB31", params[0])
+        self.assertNotRegex("S5", params[0])
+
     def test_lines_sort_like_the_network(self):
         mod = load()
         self.assertEqual(sorted(["U1", "S11", "5", "S2", "X3", "RE5", "X22", "S1"], key=mod.line_order), ["RE5", "S1", "S2", "S11", "U1", "X3", "X22", "5"])

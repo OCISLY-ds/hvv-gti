@@ -47,6 +47,10 @@ Filter (alle Analysen): `--linie`, `--von`/`--bis` (Datum, Ortszeit), `--wochent
 `--out`, `--dpi`; für Halt-Analysen zusätzlich `--mode` (S U X R B F), `--richtung`, `--station`, `--kind`, `--schwelle` (Minuten, ab denen ein
 Halt als verspätet gilt). `tagesgang` kennt `--wert mittel|perzentil` und `--perzentil`, `heatmap` `--wert mittel|anteil`.
 
+Für das Repo: `python3 analyse/auswertung.py alle` erzeugt jede Analyse einmal je Kategorie (S-Bahn, U-Bahn, RE/RB) in
+`analyse/diagramme/<s-bahn|u-bahn|regional>/` (versioniert, mit Übersicht in `analyse/diagramme/README.md`); danach committen und pushen.
+Einzelbilder ohne `--out` landen in `analyse/ausgabe/` (nicht in Git).
+
 Standardmäßig sind **alle Linien** des Filters dabei (`--top` grenzt ein). Bis 8 Linien stehen in einem Diagramm mit fester Farbe je Linie, bei mehr Linien bekommt jede ein eigenes kleines Feld mit gleichen Achsen (die übrigen Linien grau im Hintergrund). Eine mit `--linie` genannte Linie ohne Daten wird gemeldet. `ausfaelle` zeigt alle Linien mit mindestens einem Ausfall und schreibt die Gründe in ein eigenes Bild (`ausfaelle-gruende.png`).
 
 Branches: `main` = stabiler Stand, `dev` = Entwicklung.
