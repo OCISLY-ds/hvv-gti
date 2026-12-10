@@ -15,6 +15,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.dates  # noqa: E402
+from matplotlib import patheffects  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import psycopg  # noqa: E402
@@ -25,6 +26,8 @@ SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#62
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 LOCAL = "time at time zone 'Europe/Berlin'"
+DAY_START = 3  # Betriebstag 03:00 bis 03:00 (wie analyse/montag_verspaetung.py): Fahrten nach Mitternacht gehoeren zum Vortag, die ersten Zuege ab 3:30 zum neuen Tag
+BTAG = f"({LOCAL} - interval '{DAY_START} hours')"
 
 plt.rcParams.update({
     "figure.facecolor": "#fcfcfb", "axes.facecolor": "#fcfcfb", "axes.edgecolor": GRID, "axes.labelcolor": MUTED,
@@ -72,7 +75,7 @@ def where(a, table="hvv_stop") -> tuple[str, list]:
         cond.append("time < (%s::date + 1) at time zone 'Europe/Berlin'")
         p.append(a.bis)
     if a.wochentage:
-        cond.append(f"extract(isodow from {LOCAL}) = any(%s)")
+        cond.append(f"extract(isodow from {BTAG}) = any(%s)")  # Wochentag des Betriebstags
         p.append(a.wochentage)
     if a.stunden:
         cond.append(f"extract(hour from {LOCAL}) between %s and %s")
@@ -86,7 +89,9 @@ def title(a, text: str) -> str:
     if getattr(a, "mode", None) and not a.linie:
         extra.append(", ".join(MODES[m] for m in a.mode))
     if a.wochentage:
-        extra.append(" ".join(WEEKDAYS[d - 1] for d in a.wochentage))
+        days = sorted(set(a.wochentage))
+        run = len(days) > 2 and days == list(range(days[0], days[-1] + 1))
+        extra.append(f"{WEEKDAYS[days[0] - 1]}–{WEEKDAYS[days[-1] - 1]}" if run else " ".join(WEEKDAYS[d - 1] for d in days))
     if a.stunden:
         extra.append(f"{a.stunden[0]}–{a.stunden[1]} Uhr")
     return f"{text}\n{span}" + (" · " + " · ".join(extra) if extra else "")
@@ -102,13 +107,37 @@ def save(fig, a, name: str, rect=(0, 0, 1, 1)) -> None:
     print(path)
 
 
+def line_colors(lines: list[str]) -> dict[str, str]:
+    """Echte Linienfarben aus den Geofox-Icons in data/icons (wie im Routenplaner, /api/colors); Linien ohne Farbe im Icon
+    (RE, RB) bekommen die Reihenpalette in fester Reihenfolge."""
+    sys.path.insert(0, str(ROOT))
+    from hvv_gti.planer.icons import badge_color
+
+    spare = iter(SERIES)
+    out = {}
+    for line in lines:
+        svg = ROOT / "data" / "icons" / f"{line}.svg"
+        color = badge_color(svg.read_text("utf-8", errors="ignore")) if svg.exists() else None
+        out[line] = color or next(spare, SERIES[-1])
+    return out
+
+
+def mark_kw(color: str) -> dict:
+    """Helle Linienfarben (U3 gelb) bekommen eine dunkle Kontur, sonst verschwinden sie auf dem hellen Hintergrund."""
+    rgb = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    if 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] < 0.6:
+        return {"color": color}
+    return {"color": color, "path_effects": [patheffects.withStroke(linewidth=3.5, foreground="#6b6b6b")]}
+
+
 def line_chart(a, df: pd.DataFrame, lines: list[str], draw, label: str, name: str, setup, figsize=(10, 5)) -> None:
     """Bis 8 Linien in einem Bild mit fester Farbe je Linie; mehr Linien als kleine Felder (eines je Linie, gleiche Achsen),
     damit keine Linie wegfaellt und keine Farbe doppelt vorkommt. Die anderen Linien stehen grau im Hintergrund jedes Feldes."""
     if len(lines) <= len(SERIES):
         fig, ax = plt.subplots(figsize=figsize)
-        for line, color in zip(lines, SERIES):
-            draw(ax, df[df.line == line], color=color, label=line)
+        colors = line_colors(lines)
+        for line in lines:
+            draw(ax, df[df.line == line], label=line, **mark_kw(colors[line]))
         setup(ax)
         ax.legend(frameon=False, ncol=min(len(lines), 8), loc="best")
         ax.set_title(title(a, label), loc="left")
@@ -116,11 +145,12 @@ def line_chart(a, df: pd.DataFrame, lines: list[str], draw, label: str, name: st
         cols = 3
         rows = -(-len(lines) // cols)
         fig, axes = plt.subplots(rows, cols, figsize=(13, 2.4 * rows + 1), sharex=True, sharey=True, squeeze=False)
+        colors = line_colors(lines)
         for ax, line in zip(axes.flat, lines):
             for other in lines:
                 if other != line:
                     draw(ax, df[df.line == other], color=GRID, lw=1)
-            draw(ax, df[df.line == line], color=SERIES[0])
+            draw(ax, df[df.line == line], **mark_kw(colors[line]))
             ax.set_title(line, loc="left", fontsize=11)
             setup(ax)
             ax.set_xlabel(""), ax.set_ylabel("")
@@ -158,18 +188,37 @@ def puenktlichkeit(a) -> None:
 
 
 def tagesgang(a) -> None:
+    """Verspaetung je Zeitfenster des Betriebstags (ab 03:00). Gezeigt werden nur Fenster mit regulaerem Betrieb: an mindestens der
+    Haelfte der Tage im Filter und mit mindestens 10 % der Halte eines ueblichen Fensters. So beginnt die Achse mit dem
+    Betriebsbeginn, und einzelne Zuege oder Nachtzuege vom Wochenende ergeben kein eigenes Fenster."""
     w, p = where(a)
-    df = query(f"""select line, extract(hour from {LOCAL})::int h, avg(delay_s) / 60 mittel,
+    iv = a.intervall
+    bucket = f"(floor(extract(hour from {BTAG}) / {iv}) * {iv})::int"
+    df = query(f"""select line, {bucket} b, avg(delay_s) / 60 mittel,
                           percentile_cont(%s) within group (order by delay_s) / 60 perz, count(*) n
                    from hvv_stop where {w} group by 1, 2 having count(*) >= %s order by 1, 2""", [a.perzentil / 100, *p, a.min_n])
+    cover = query(f"select {bucket} b, count(distinct ({BTAG})::date) tage, count(*) n from hvv_stop where {w} group by 1", p)
+    days = query(f"select count(distinct ({BTAG})::date) tage from hvv_stop where {w}", p).tage.iloc[0] if not cover.empty else 0
+    regular = set(cover.b[(cover.tage >= days / 2) & (cover.n >= cover.n.median() * 0.1)])
+    lines = top_lines(df, a)
+    # fehlende Fenster einer Linie (die S2 faehrt nur in der Hauptverkehrszeit) als Luecke, nicht als durchgezogene Linie
+    grid = pd.MultiIndex.from_product([lines, sorted(regular)], names=["line", "b"])
+    df = df.set_index(["line", "b"]).reindex(grid).reset_index()
+    df["x"] = df.b + iv / 2
     col = "perz" if a.wert == "perzentil" else "mittel"
+    first, last = (min(regular), max(regular) + iv) if regular else (0, 24)
+    clock = lambda h: f"{(h + DAY_START) % 24:02d}"
 
     def setup(ax):
-        ax.set_xticks(range(0, 24, 3))
-        ax.set_xlabel("Stunde (Soll-Abfahrt, Ortszeit)")
+        ticks = range(first, last + 1, iv if iv >= 2 else 2)
+        ax.set_xticks(list(ticks), [f"{clock(h)}:00" for h in ticks])
+        ax.set_xlim(first, last)  # Achse beginnt mit dem Betriebsbeginn
+        ax.set_ylim(bottom=min(0, df[col].min()))
+        ax.set_xlabel(f"Soll-Abfahrt, {iv}-h-Fenster (Betriebstag ab {DAY_START:02d}:00, Fahrten nach Mitternacht zählen zum Vortag)")
         ax.set_ylabel(f"{a.perzentil}. Perzentil Verspätung (min)" if col == "perz" else "mittlere Verspätung (min)")
 
-    line_chart(a, df, top_lines(df, a), lambda ax, d, **kw: ax.plot(d.h, d[col], **kw), "Verspätung im Tagesverlauf", "tagesgang", setup)
+    line_chart(a, df, lines, lambda ax, d, **kw: ax.plot(d.x, d[col], marker="o", markersize=5, **kw),
+               f"Verspätung im Tagesverlauf ({iv}-h-Fenster)", "tagesgang", setup)
 
 
 def heatmap(a) -> None:
@@ -300,6 +349,7 @@ ANALYSEN = {
 MODES = {"S": "S-Bahn", "U": "U-Bahn", "X": "X-Busse", "R": "RE/RB", "B": "Bus 5", "F": "Fähren"}
 MODE_LINE = {"S": r"S\d", "U": r"U\d", "X": r"X\d", "R": r"R[EB]\d"}  # Ausfaelle: Verkehrsart aus dem Liniennamen
 KATEGORIEN = {"S": "s-bahn", "U": "u-bahn", "R": "regional"}  # Ordner unter analyse/diagramme/
+EXTRA = {("S", "tagesgang"): ["--intervall", "2", "--wochentage", "1", "2", "3", "4", "5"]}  # Sonderwuensche je Kategorie und Analyse
 REPO_DIR = Path(__file__).resolve().parent / "diagramme"
 
 
@@ -318,7 +368,7 @@ def alle(a) -> None:
             if name == "ausfaelle" and mode not in MODE_LINE:
                 continue
             try:
-                main([name, "--mode", mode, "--out", str(out / f"{name}.png"), "--dpi", str(a.dpi), *span])
+                main([name, "--mode", mode, "--out", str(out / f"{name}.png"), "--dpi", str(a.dpi), *span, *EXTRA.get((mode, name), [])])
             except SystemExit as exc:  # keine Daten fuer diese Kategorie: die anderen Bilder trotzdem erzeugen
                 print(f"{MODES[mode]} {name}: {exc}", file=sys.stderr)
                 (out / f"{name}.png").unlink(missing_ok=True)
@@ -357,6 +407,8 @@ def main(argv=None) -> None:
             p.add_argument("--station", nargs="+", help="Haltestelle(n), z. B. 'Hamburg Hbf'")
             p.add_argument("--kind", nargs="+", default=["departure"], help="departure/arrival (Standard departure)")
             p.add_argument("--schwelle", type=int, default=3, help="ab so vielen Minuten gilt ein Halt als verspätet (Standard 3)")
+        if name == "tagesgang":
+            p.add_argument("--intervall", type=int, default=1, choices=[1, 2, 3, 4, 6], help="Stunden je Zeitfenster (Standard 1)")
         if name in ("tagesgang", "heatmap"):
             p.add_argument("--wert", choices=["mittel", "perzentil", "anteil"], default="mittel",
                            help="mittel, perzentil (nur tagesgang) oder anteil verspäteter Halte (nur heatmap)")

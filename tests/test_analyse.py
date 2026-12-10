@@ -33,6 +33,15 @@ class WhereTest(unittest.TestCase):
         self.assertRegex("RB31", params[0])
         self.assertNotRegex("S5", params[0])
 
+    def test_real_line_colors_and_outline_for_light_ones(self):
+        mod = load()
+        colors = mod.line_colors(["S1", "U3", "RE5"])
+        if (mod.ROOT / "data" / "icons" / "S1.svg").exists():  # Icons liegen nicht in Git
+            self.assertEqual(colors["S1"], "#1a962b")
+            self.assertEqual(colors["RE5"], mod.SERIES[0])  # RE-Icons haben keine Farbe: erste Farbe der Reihenpalette
+        self.assertIn("path_effects", mod.mark_kw("#ffdd00"))  # gelbe U3 bekommt eine Kontur
+        self.assertNotIn("path_effects", mod.mark_kw("#1a962b"))
+
     def test_lines_sort_like_the_network(self):
         mod = load()
         self.assertEqual(sorted(["U1", "S11", "5", "S2", "X3", "RE5", "X22", "S1"], key=mod.line_order), ["RE5", "S1", "S2", "S11", "U1", "X3", "X22", "5"])
