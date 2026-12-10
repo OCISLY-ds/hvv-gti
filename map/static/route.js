@@ -257,6 +257,10 @@
     };
 
     function choose(p) {
+      // eine noch laufende Suche darf die Liste danach nicht wieder oeffnen
+      clearTimeout(timer);
+      seq++;
+      if (controller) controller.abort();
       place = p;
       input.value = p.label;
       sync();
@@ -393,6 +397,11 @@
     const cell = node("div", "tm");
     if (!known(ts)) return cell;
     const live = known(delayMin);
+    if (live && delayMin !== 0 && !cancelled) {
+      const plan = node("s", "plan", hhmm(ts));
+      plan.setAttribute("aria-label", `geplant ${hhmm(ts)}`);
+      cell.append(plan);
+    }
     const big = node("span", "t " + (cancelled ? "late2 gone" : live ? delayClass(delayMin) : ""), hhmm(ts + (live && !cancelled ? delayMin * 60 : 0)));
     if (live && !cancelled) {
       const mark = node("span", "live");
@@ -632,7 +641,8 @@
     const stopsKey = `${ctx && ctx.route ? ctx.route.key : ""}:${legIndex}`;
     details.hidden = !state.stopsOpen.has(stopsKey); // bleibt beim Neuladen der Liste so, wie du es gelassen hast
     const hasDetails = ((leg.stops && leg.stops.length) || leg.origin) && leg.stopCount !== 1; // eine Haltestelle: nichts aufzuklappen
-    const ride = known(leg.durationMin) ? ` (${dur(leg.durationMin)})` : "";
+    const realMin = known(leg.dep) && known(leg.arr) ? (leg.arr + (leg.arrDelayMin || 0) * 60 - leg.dep - (leg.depDelayMin || 0) * 60) / 60 : leg.durationMin;
+    const ride = known(realMin) ? ` (${dur(realMin)})` : "";
     const label = leg.stopCount ? `Fahre ${leg.stopCount} Haltestelle${leg.stopCount === 1 ? "" : "n"}${ride}` : `Fahrt${ride}`;
     const setPanel = (btn, panel, key, open) => {
       panel.hidden = !open;
@@ -708,12 +718,14 @@
 
   function transferRow(tr, feeder, next, minTransfer, ctx) {
     const walk = tr.walkMin || 0;
+    // Wartezeit mit Echtzeit (Verspaetung von Zubringer und Anschluss), sonst laut Fahrplan; passt so zur angezeigten Reserve
+    const wait = feeder && next && known(feeder.arrDelayMin) ? tr.waitMin + (next.depDelayMin || 0) - feeder.arrDelayMin : tr.waitMin;
     const row = node("div", "tl xfer");
     const body = node("div", "body");
     if (tr.stay) {
       // derselbe Zug faehrt unter neuer Fahrtnummer weiter (z. B. S5 in Neugraben): sitzen bleiben, kein Anschlussrisiko
       const text = node("div", "xtext");
-      text.append(icon("stay"), node("span", "", `Nicht aussteigen (${tr.waitMin} min warten), Fahrzeug fährt weiter bis ${next.to.name}`));
+      text.append(icon("stay"), node("span", "", `Nicht aussteigen (${dur(Math.max(0, wait))} warten), Fahrzeug fährt weiter bis ${next.to.name}`));
       body.append(text);
       const tm = node("div", "tm");
       tm.append(node("div", "rail"));
@@ -726,7 +738,7 @@
     const shown = live !== null ? live : reserve;
     const parts = [];
     if (walk) parts.push(`${dur(walk)} zu Fuß`);
-    if (tr.waitMin - walk > 0) parts.push(`${dur(tr.waitMin - walk)} warten`);
+    if (wait - walk > 0) parts.push(`${dur(wait - walk)} warten`);
     if (!parts.length) parts.push("keine Wartezeit");
     const text = node("div", "xtext");
     text.append(icon("swapStop"), node("span", "", parts.join(", ").replace(/^./, (c) => c.toUpperCase()) + (shown >= 0 ? ` (${dur(shown)} Reserve)`.replace(/ (?!\()/g, "\u00a0") : "")));
@@ -830,7 +842,7 @@
     const by = (rel.byMinTransfer || {})[String(minTransfer)] || rel;
     if (by.ontimePct !== undefined) foot.append(node("span", "pill " + tone(by.ontimePct), `${pct(by.ontimePct)} pünktlich`));
     if (rel.cancelPct !== undefined && rel.cancelPct >= 1) {
-      const pill = node("span", "pill " + (rel.cancelPct >= 5 ? "bad" : "mid"), `Ausfall ${pct(rel.cancelPct)}`);
+      const pill = node("span", "pill cancel " + (rel.cancelPct >= 5 ? "bad" : "mid"), `Ausfall ${pct(rel.cancelPct)}`);
       const missing = rel.cancelMissing || [];
       const hint = missing.length ? `Gemessen für ${rel.cancelCoverage}; ohne Messung: ${missing.join(", ")}.` : "";
       if (hint) pill.title = hint;
@@ -1047,16 +1059,28 @@
         ...(geo.last ? [[geo.last.x, geo.last.y, 64, 26, true]] : []),
         ...geo.badges.map((b) => [b.at[0], b.at[1], 56, 26, false]),
       ];
-      geo.badges.forEach((b) => {
+      const badgeEls = geo.badges.map((b) => {
         const el = node("div", "map-line");
         el.append(badge(b.leg.line, b.leg.mode)); // Linienschild (S7, Bus 5 ...) in der Mitte der Fahrt
         new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(b.at).addTo(map);
+        return [el, b.at];
       });
+      // Ein Schild, das (bei kurzer Fahrt) unter der Start- oder Zielmarke laege, ausblenden; die Linie steht ohnehin in der Fahrtliste
+      const flags = [geo.first, geo.last].filter(Boolean).map((p) => [p.x, p.y]);
+      const unclutter = () => badgeEls.forEach(([el, at]) => {
+        const p = map.project(at);
+        el.classList.toggle("hidden", flags.some((f) => {
+          const q = map.project(f);
+          return Math.abs(p.x - q.x) < 60 && p.y - q.y > -30 && p.y - q.y < FLAG_LIFT + 44; // Marke sitzt ueber dem Punkt
+        }));
+      });
+      map.on("moveend", unclutter);
       mark(geo.first, "START", "start");
       mark(geo.last, "ZIEL", "end");
       drawRoute(map, geo);
       fitRoute(map, geo, false);
       addLocate(map, () => fitRoute(map, geo, false));
+      unclutter();
       // Quellenangabe (OSM) bleibt erreichbar, ist aber eingeklappt; MapLibre klappt sie im Kompaktmodus beim Start selbst auf
       const collapse = () => {
         const a = h.box.querySelector(".maplibregl-ctrl-attrib");
@@ -1118,7 +1142,7 @@
     btn.setAttribute("aria-pressed", String(saved));
     btn.setAttribute("aria-label", saved ? "Gemerkte Reise vergessen" : "Diese Reise merken");
     btn.title = saved ? "Gemerkt – zum Vergessen tippen" : "Diese Reise merken";
-    btn.append(icon(saved ? "starFill" : "star"));
+    btn.append(icon(saved ? "starFill" : "star"), node("span", "lbl", saved ? "Gemerkt" : "Merken"));
     btn.addEventListener("click", () => (saved ? forgetSaved() : saveRoute(ri)));
     return btn;
   }
@@ -1190,7 +1214,7 @@
     const off = modeChips().filter((b) => b.getAttribute("aria-pressed") === "false").map((b) => b.textContent.trim());
     return off.length ? "ohne " + off.join(", ") : "alle";
   };
-  const punctLabel = (v) => (v ? `mind. ${v} %` : "egal");
+  const punctLabel = (v) => (v ? `mind. ${v} %` : "alle");
   const ontimeOf = (r, t) => {
     const rel = r.reliability || {};
     const by = (rel.byMinTransfer || {})[String(t)] || rel;
@@ -1213,6 +1237,12 @@
     return `${rides.length ? rides[0].dep : r.plannedDep}|${rides.map((l) => l.line).join(",")}`;
   };
   const minutesFromNow = (real) => Math.max(0, Math.round((real * 1000 - Date.now()) / 60000));
+  // [0, 5, 10] -> "jetzt, in 5 und 10 min"; ab einer Stunde einzeln: "in 50 min und 1h 20 min"
+  const alsoText = (mins) => {
+    const later = mins.filter((m) => m >= 1);
+    const inText = later.every((m) => m < 60) ? `in ${joinDe(later.map(String))} min` : `in ${joinDe(later.map(dur))}`;
+    return [mins.some((m) => m < 1) ? "jetzt" : "", later.length ? inText : ""].filter(Boolean).join(", ");
+  };
   const joinDe = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} und ${items[items.length - 1]}`);
 
   function notBefore(route, index) {
@@ -1254,7 +1284,7 @@
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", String(open));
     toggle.classList.toggle("open", open);
-    toggle.append(node("span", "", `Auch in ${joinDe(others.map((a) => dur(minutesFromNow(a.real))))}`), icon("chevron"));
+    toggle.append(node("span", "", `Auch ${alsoText(others.map((a) => minutesFromNow(a.real)))}`), icon("chevron"));
     const rows = node("div", "alt-list");
     rows.hidden = !open;
     toggle.addEventListener("click", () => {
@@ -1451,7 +1481,7 @@
   function installHint() {
     const bar = $("install"), go = $("install-go");
     const app = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
-    if (app || !matchMedia("(pointer: coarse)").matches || store.get("hvv.installHint") === "off") return;
+    if (app || !matchMedia("(pointer: coarse)").matches || store.get("hvv.installHint") === "off" || Number(store.get("hvv.searches") || 0) < 2) return; // erst wer schon zweimal gesucht hat
     const show = (text) => {
       $("install-text").textContent = text;
       bar.hidden = false;
@@ -1995,7 +2025,6 @@
     const data = state.data;
     updateSavedBar();
     if (!data) pruneRouteMaps(new Set());
-    $("when-box").hidden = !data; // Zeitwahl erst nach dem ersten Ergebnis, normalerweise will man live schauen
     if (!data) return;
     if (state.fetchedAt) {
       out.append(ageRow(data.routes.length > 0));
@@ -2191,6 +2220,7 @@
       const data = await getJson(`/api/route?${params}`, signal);
       state.pageNote = {};
       state.data = { ...data, from: from.label, to: to.label };
+      store.set("hvv.searches", String(Number(store.get("hvv.searches") || 0) + 1));
       state.data.routes.forEach((r) => (r.key = routeKey(r)));
       state.sig = sigOf(state.data.routes);
       prefetchMapLib();
@@ -2399,5 +2429,5 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
     else init();
   }
-  root.HvvRoute = { stayed, joinRide, joinCourses, decodeShare, shareData, shareQuery, shareText, placeParam, lineColor, tone, delayClass, signed, minLabel, recents, ageText, dur, findProblem, tripStatus, reasonText, state, routeKey, mergeRoutes };
+  root.HvvRoute = { stayed, joinRide, joinCourses, decodeShare, shareData, shareQuery, shareText, placeParam, lineColor, tone, delayClass, signed, minLabel, recents, ageText, dur, alsoText, findProblem, tripStatus, reasonText, state, routeKey, mergeRoutes };
 })(typeof self !== "undefined" ? self : this);

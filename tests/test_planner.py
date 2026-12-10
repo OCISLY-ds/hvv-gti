@@ -609,6 +609,18 @@ class AccessNoticeTest(unittest.TestCase):
         self.assertFalse(notice_applies("Haltestelle U Schlump", self.STOPS))
         self.assertTrue(notice_applies("Umleitung mit Haltestellenverlegung", ride))  # nennt keinen Halt: im Zweifel zeigen
 
+    def test_night_notices_skip_daytime_rides(self):
+        from datetime import datetime
+        from hvv_gti.planer.planner import TZ, notice_applies
+
+        text = "Frühere Fahrtzeiten in den Nachtstunden - Cuxhaven → Stade"
+        ride = ["Hamburg Hbf", "Harburg", "Buxtehude", "Stade"]
+        at = lambda h: datetime(2026, 12, 9, h, 30, tzinfo=TZ).timestamp()
+        self.assertFalse(notice_applies("Frühere Fahrtzeiten in den Nachtstunden", ride, at(16)))
+        self.assertTrue(notice_applies("Frühere Fahrtzeiten in den Nachtstunden", ride, at(23)))
+        self.assertTrue(notice_applies("Frühere Fahrtzeiten in den Nachtstunden", ride))  # ohne Zeit: im Zweifel zeigen
+        self.assertFalse(notice_applies(text, ride, at(16)))
+
 
 class HistogramTest(unittest.TestCase):
     def test_classes_sum_to_100_and_follow_the_delay(self):

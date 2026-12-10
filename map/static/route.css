@@ -7,7 +7,7 @@
   --surface: #ffffff;
   --sunken: #e7edec;
   --ink: #14282b;
-  --mute: #4f6366;
+  --mute: #435659; /* Hinweistexte: >= 7 : 1 auf Seite und Karte, 6,5 : 1 auf --sunken */
   --line: #d5dfde;
   --line-ui: #688685; /* Rahmen interaktiver Elemente: >= 3 : 1 auf Flaeche und Feldfuellung (WCAG 1.4.11); --line bleibt fuer Trennlinien */
   --primary: #0b6b73; /* Petrol: Bedienelemente, Links, Auswahl */
@@ -288,8 +288,9 @@ button { cursor: pointer; }
 
 .trip { scroll-margin-top: 8px; background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
 .trip-headbox { position: relative; }
-.trip-star { position: absolute; top: 2px; right: 36px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--mute); border-radius: 6px; }
-.trip-star svg { width: 24px; height: 24px; display: block; }
+.trip-star { position: absolute; top: 2px; right: 34px; width: 52px; height: 48px; display: grid; place-items: center; align-content: center; gap: 2px; border: 0; background: none; color: var(--mute); border-radius: 6px; }
+.trip-star svg { width: 22px; height: 22px; display: block; }
+.trip-star .lbl { font-size: 10.5px; font-weight: 600; line-height: 1; }
 .trip-star.on { color: var(--accent); }
 .trip-headbox:has(.trip-in:not(:empty)) .trip-star { top: 22px; } /* unter der Zeile "Faehrt in X min", auf Hoehe von Zeit und Dauer */
 .trip-head { display: block; width: 100%; min-width: 0; padding: 10px 14px 10px; border: 0; background: none; text-align: left; }
@@ -307,6 +308,8 @@ button { cursor: pointer; }
 .pill.good { background: var(--good-bg); color: var(--good); }
 .pill.mid { background: var(--mid-bg); color: var(--mid); }
 .pill.bad { background: var(--bad-bg); color: var(--bad); }
+/* Ausfallquote als Nebenangabe nur umrandet: neben der Puenktlichkeit soll nur eine Angabe farbig gefuellt sein */
+.pill.cancel { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 .walk-chip { display: inline-flex; align-items: center; gap: 3px; color: var(--mute); font-size: 13px; }
 .walk-chip svg { width: 18px; height: 18px; }
 .trip-body { padding: 0 12px 14px; border-top: 1px solid var(--line); }
@@ -330,6 +333,7 @@ button { cursor: pointer; }
 .tm .t { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap; }
 .tm .t.gone { text-decoration: line-through; }
 .tm .dl { font-size: 12px; font-weight: 700; margin-top: 1px; }
+.tm .plan { font-size: 12.5px; color: var(--mute); text-decoration: line-through; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .trip-body .share { margin-top: 8px; }
 .tm .live { display: inline-block; vertical-align: top; margin-left: 3px; opacity: 0.9; }
 .tm .live svg { display: block; overflow: visible; }
@@ -509,24 +513,27 @@ div.more { cursor: default; }
 .map-line .lb img { height: 18px; }
 .punct-note { padding: 10px 14px; font-size: 14px; text-align: left; }
 
-/* Filter: Zeit, Verkehrsmittel, Umsteigezeit und Puenktlichkeit als Chips, so breit wie ihr Text (lieber zwei Zeilen als "A.." und "m.."); ein aufgeklappter Filter nimmt die ganze Zeile ein */
-.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+/* Filter: Zeit, Verkehrsmittel, Umsteigezeit und Puenktlichkeit als 2 x 2 Raster mit sichtbarer Beschriftung; ein aufgeklappter Filter nimmt die ganze Zeile ein */
+.filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .filters .opts { margin-top: 0; }
-.filters .flt { flex: 1 1 auto; min-width: 0; border: 1.5px solid var(--line-ui); border-radius: 8px; background: var(--surface); padding: 0 12px; }
-.filters .flt[open] { flex-basis: 100%; border-radius: 8px; padding-bottom: 6px; }
+.filters .flt { min-width: 0; border: 1.5px solid var(--line-ui); border-radius: 8px; background: var(--surface); padding: 0 12px; }
+.filters .flt[open] { grid-column: 1 / -1; border-radius: 8px; padding-bottom: 6px; }
 .filters .flt[hidden] { display: none; }
-.flt summary { min-height: 40px; padding: 0; gap: 6px; font-size: 13px; white-space: nowrap; }
+.flt summary { min-height: 48px; padding: 0; gap: 8px; font-size: 14px; white-space: nowrap; }
+.flt .fl { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.flt .lbl { font-size: 11.5px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; }
 .flt summary::after { display: none; }
-.flt summary .fi { flex: none; width: 15px; height: 15px; }
+.flt summary .fi { flex: none; width: 16px; height: 16px; }
 .flt summary b { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .trip-in { margin-bottom: 2px; font-size: 13px; font-weight: 600; color: var(--primary); font-variant-numeric: tabular-nums; }
 .trip-in:empty { display: none; }
+.legal-nav .theme-btn { align-self: center; }
 .theme-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1.5px solid var(--line-ui); border-radius: 50%; background: var(--surface); color: var(--ink); }
 .theme-btn svg { width: 18px; height: 18px; }
 .theme-btn:active { background: var(--sunken); }
 
 /* Statistik zum Antippen mit Verteilung als Balken */
-.stat-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 0; border: 0; background: none; text-align: left; font: inherit; color: var(--mute); cursor: pointer; }
+.stat-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 6px 0; border: 0; background: none; text-align: left; font: inherit; color: var(--mute); cursor: pointer; }
 .stat-btn { font-size: calc(14px * var(--fit, 1)); }
 .stat > span { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat-btn svg { flex: none; width: 16px; height: 16px; transition: transform 0.15s; }
@@ -549,3 +556,7 @@ div.more { cursor: default; }
 @media (max-width: 420px) {
   .route-map { margin-left: -8px; margin-right: -8px; }
 }
+
+/* Standortknopf der Karte mit 44 px Tippflaeche (die Quellenangabe bleibt bei MapLibres 24 px: groesser zerfaellt ihr Symbol) */
+.route-map .maplibregl-ctrl-group button { width: 44px; height: 44px; }
+.map-line.hidden { visibility: hidden; }

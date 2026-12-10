@@ -1111,7 +1111,7 @@ def ride_details(element: dict, line: dict, dep: float | None, arr: float | None
     ride_stops = [(element.get("from") or {}).get("name"), *[s["name"] for s in stops], (element.get("to") or {}).get("name")]
     for note in element.get("announcements") or []:
         text = (note.get("summary") or "").strip()
-        if text and text not in seen and notice_applies(text, ride_stops):
+        if text and text not in seen and notice_applies(text, ride_stops, dep):
             seen.append(text)
             info.append(notice_info(note, text))
     return {
@@ -1135,12 +1135,17 @@ def _same_stop(name: str | None, wanted: str) -> bool:
     return len(a) >= 3 and len(b) >= 3 and (a.startswith(b) or b.startswith(a))
 
 
+NIGHT = re.compile(r"nachtstunden|\bnachts\b|in der nacht|nachtverkehr", re.I)
 ARROW = re.compile(r"^(?:[\w/+-]{1,6}:\s*)?(.+?)\s*(?:->|→|=>)\s*(.+)$")
 
 
-def notice_applies(summary: str, ride_stops: list[str | None]) -> bool:
+def notice_applies(summary: str, ride_stops: list[str | None], dep: float | None = None) -> bool:
     """Die GTI haengt Streckenmeldungen an jede Fahrt der Linie. "... zw. A u. B" und "S7: A -> B ..." gelten aber nur,
-    wenn die Fahrt beide Orte passiert (bei "->" steht hinter B noch Text, daher zaehlen die ersten 1-3 Woerter)."""
+    wenn die Fahrt beide Orte passiert (bei "->" steht hinter B noch Text, daher zaehlen die ersten 1-3 Woerter).
+    Meldungen fuer die Nacht ("in den Nachtstunden") gelten nicht fuer Fahrten am Tag (5 bis 21 Uhr)."""
+    # shortcut: "Nacht" nur am Wort erkannt, ohne genaue Uhrzeiten aus dem Text; reicht fuer die bisher gesehenen Meldungen
+    if dep is not None and NIGHT.search(summary) and 5 <= datetime.fromtimestamp(dep, TZ).hour < 21:
+        return False
     passes = lambda place: any(_same_stop(stop, place) for stop in ride_stops)
     match = SEGMENT.search(summary)
     if match:

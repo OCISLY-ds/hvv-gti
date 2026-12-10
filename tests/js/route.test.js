@@ -208,3 +208,11 @@ test("routes from several searches are merged without duplicates, ordered by dep
   assert.deepEqual([...merged.map((x) => x.key)], ["a", "b", "c", "d"]); // Spread: Array aus dem VM-Kontext hat einen anderen Prototyp
   assert.equal(merged[1].plannedDep, 200); // bei doppelten gilt die schon gezeigte Verbindung
 });
+
+test("other departures of the same line read short", () => {
+  const { alsoText } = sandbox.HvvRoute;
+  assert.equal(alsoText([17, 27, 37]), "in 17, 27 und 37 min");
+  assert.equal(alsoText([0, 5, 10]), "jetzt, in 5 und 10 min");
+  assert.equal(alsoText([0]), "jetzt");
+  assert.equal(alsoText([50, 80]), "in 50 min und 1h 20 min");
+});
