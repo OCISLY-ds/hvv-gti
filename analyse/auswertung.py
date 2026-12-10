@@ -14,6 +14,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.dates  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import psycopg  # noqa: E402
@@ -84,18 +85,47 @@ def title(a, text: str) -> str:
     return f"{text}\n{span}" + (" · " + " · ".join(extra) if extra else "")
 
 
-def save(fig, a, name: str) -> None:
+def save(fig, a, name: str, rect=(0, 0, 1, 1)) -> None:
     OUT.mkdir(exist_ok=True)
     path = Path(a.out) if a.out else OUT / f"{name}.png"
-    fig.tight_layout()
+    if a.out and name.endswith("-gruende"):
+        path = path.with_name(path.stem + "-gruende" + path.suffix)
+    fig.tight_layout(rect=rect)
     fig.savefig(path, dpi=a.dpi)
     print(path)
 
 
-def color_of(lines: list[str]) -> dict[str, str]:
-    if len(lines) > len(SERIES):
-        sys.exit(f"Hoechstens {len(SERIES)} Linien in einem Linienbild, mit --linie oder --top eingrenzen")
-    return dict(zip(lines, SERIES))
+def line_chart(a, df: pd.DataFrame, lines: list[str], draw, label: str, name: str, setup, figsize=(10, 5)) -> None:
+    """Bis 8 Linien in einem Bild mit fester Farbe je Linie; mehr Linien als kleine Felder (eines je Linie, gleiche Achsen),
+    damit keine Linie wegfaellt und keine Farbe doppelt vorkommt. Die anderen Linien stehen grau im Hintergrund jedes Feldes."""
+    if len(lines) <= len(SERIES):
+        fig, ax = plt.subplots(figsize=figsize)
+        for line, color in zip(lines, SERIES):
+            draw(ax, df[df.line == line], color=color, label=line)
+        setup(ax)
+        ax.legend(frameon=False, ncol=min(len(lines), 8), loc="best")
+        ax.set_title(title(a, label), loc="left")
+    else:
+        cols = 3
+        rows = -(-len(lines) // cols)
+        fig, axes = plt.subplots(rows, cols, figsize=(13, 2.4 * rows + 1), sharex=True, sharey=True, squeeze=False)
+        for ax, line in zip(axes.flat, lines):
+            for other in lines:
+                if other != line:
+                    draw(ax, df[df.line == other], color=GRID, lw=1)
+            draw(ax, df[df.line == line], color=SERIES[0])
+            ax.set_title(line, loc="left", fontsize=11)
+            setup(ax)
+            ax.set_xlabel(""), ax.set_ylabel("")
+        for ax in list(axes.flat)[len(lines):]:
+            ax.set_visible(False)
+        setup(axes[-1][0])
+        fig.supylabel(axes[-1][0].get_ylabel(), x=0.005, color=MUTED, fontsize=10)
+        axes[-1][0].set_ylabel("")
+        fig.suptitle(title(a, label), x=0.01, ha="left", fontsize=13, fontweight="bold")
+        # links Platz fuer die gemeinsame y-Beschriftung, oben feste 0,9 Zoll fuer die zweizeilige Ueberschrift
+        return save(fig, a, name, rect=(0.02, 0, 1, 1 - 0.9 / fig.get_figheight()))
+    save(fig, a, name)
 
 
 # ---- Analysen ----
@@ -113,6 +143,7 @@ def puenktlichkeit(a) -> None:
     for y, (q, n) in enumerate(zip(df.quote, df.n)):
         ax.text(q + 0.5, y, f"{q:.1f} %  ({n:,} Halte)".replace(",", "."), va="center", fontsize=8, color=MUTED)
     ax.set_xlim(max(0, df.quote.min() - 10), 104)
+    ax.set_ylim(-0.6, len(df) - 0.4)
     ax.set_xlabel(f"Anteil Halte mit weniger als {a.schwelle} min Verspätung (%)")
     ax.grid(axis="y", visible=False)
     ax.set_title(title(a, f"Pünktlichkeit je Linie (< {a.schwelle} min)"), loc="left")
@@ -124,18 +155,14 @@ def tagesgang(a) -> None:
     df = query(f"""select line, extract(hour from {LOCAL})::int h, avg(delay_s) / 60 mittel,
                           percentile_cont(%s) within group (order by delay_s) / 60 perz, count(*) n
                    from hvv_stop where {w} group by 1, 2 having count(*) >= %s order by 1, 2""", [a.perzentil / 100, *p, a.min_n])
-    lines = top_lines(df, a)
-    colors = color_of(lines)
-    fig, ax = plt.subplots(figsize=(10, 5))
-    for line in lines:
-        d = df[df.line == line]
-        ax.plot(d.h, d.perz if a.wert == "perzentil" else d.mittel, color=colors[line], label=line, marker="o", markersize=4)
-    ax.set_xticks(range(0, 24, 2))
-    ax.set_xlabel("Stunde (Soll-Abfahrt, Ortszeit)")
-    ax.set_ylabel(f"{a.perzentil}. Perzentil Verspätung (min)" if a.wert == "perzentil" else "mittlere Verspätung (min)")
-    ax.legend(frameon=False, ncol=min(len(lines), 8), loc="upper left")
-    ax.set_title(title(a, "Verspätung im Tagesverlauf"), loc="left")
-    save(fig, a, "tagesgang")
+    col = "perz" if a.wert == "perzentil" else "mittel"
+
+    def setup(ax):
+        ax.set_xticks(range(0, 24, 3))
+        ax.set_xlabel("Stunde (Soll-Abfahrt, Ortszeit)")
+        ax.set_ylabel(f"{a.perzentil}. Perzentil Verspätung (min)" if col == "perz" else "mittlere Verspätung (min)")
+
+    line_chart(a, df, top_lines(df, a), lambda ax, d, **kw: ax.plot(d.h, d[col], **kw), "Verspätung im Tagesverlauf", "tagesgang", setup)
 
 
 def heatmap(a) -> None:
@@ -179,69 +206,79 @@ def verlauf(a) -> None:
     w, p = where(a)
     df = query(f"""select line, ({LOCAL})::date tag, avg((delay_s < %s)::int) * 100 quote, count(*) n
                    from hvv_stop where {w} group by 1, 2 having count(*) >= %s order by 1, 2""", [a.schwelle * 60, *p, a.min_n])
-    lines = top_lines(df, a)
-    colors = color_of(lines)
-    fig, ax = plt.subplots(figsize=(11, 5))
-    for line in lines:
-        d = df[df.line == line]
-        ax.plot(pd.to_datetime(d.tag), d.quote, color=colors[line], label=line)
-    ax.set_ylabel(f"pünktlich (< {a.schwelle} min, %)")
-    ax.legend(frameon=False, ncol=min(len(lines), 8), loc="lower left")
-    fig.autofmt_xdate()
-    ax.set_title(title(a, "Pünktlichkeit je Tag"), loc="left")
-    save(fig, a, "verlauf")
+    df["tag"] = pd.to_datetime(df.tag)
+
+    def setup(ax):
+        ax.set_ylabel(f"pünktlich (< {a.schwelle} min, %)")
+        ax.xaxis.set_major_locator(matplotlib.dates.AutoDateLocator(minticks=3, maxticks=5))
+        ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%d.%m."))
+
+    line_chart(a, df, top_lines(df, a), lambda ax, d, **kw: ax.plot(d.tag, d.quote, **kw), "Pünktlichkeit je Tag", "verlauf", setup, (11, 5))
 
 
 def verteilung(a) -> None:
     w, p = where(a)
     df = query(f"""select line, least(greatest(delay_s / 60, -2), %s) m, count(*) n from hvv_stop where {w}
                    group by 1, 2 order by 1, 2""", [a.max_min, *p])
-    lines = top_lines(df, a)
-    colors = color_of(lines)
-    fig, ax = plt.subplots(figsize=(10, 5))
-    for line in lines:
-        d = df[df.line == line]
-        ax.plot(d.m, d.n / d.n.sum() * 100, color=colors[line], label=line, drawstyle="steps-mid")
-    ax.set_yscale("log")
-    ax.set_xlabel(f"Verspätung (min, ≥ {a.max_min} zusammengefasst)")
-    ax.set_ylabel("Anteil der Halte (%, logarithmisch)")
-    ax.legend(frameon=False, ncol=min(len(lines), 8))
-    ax.set_title(title(a, "Verteilung der Verspätungen"), loc="left")
-    save(fig, a, "verteilung")
+    df["anteil"] = df.n / df.groupby("line").n.transform("sum") * 100
+
+    def setup(ax):
+        ax.set_yscale("log")
+        ax.set_xlabel(f"Verspätung (min, ≥ {a.max_min} zusammengefasst)")
+        ax.set_ylabel("Anteil der Halte (%, logarithmisch)")
+
+    line_chart(a, df, top_lines(df, a), lambda ax, d, **kw: ax.plot(d.m, d.anteil, drawstyle="steps-mid", **kw),
+               "Verteilung der Verspätungen", "verteilung", setup)
 
 
 def ausfaelle(a) -> None:
     w, p = where(a, "hvv_event")
     df = query(f"""select line, count(*) n, sum(cancelled) ausfall, avg(cancelled) * 100 quote from hvv_event
-                   where m = 'hvv_sweep_event' and {w} group by 1 having count(*) >= %s order by quote desc limit %s""",
-               [*p, a.min_n, a.top or 20])
+                   where m = 'hvv_sweep_event' and {w} group by 1 having count(*) >= %s order by quote desc""", [*p, a.min_n])
     reasons = query(f"""select reason_text grund, count(*) n from hvv_event where m = 'hvv_sweep_event' and cancelled = 1
                         and coalesce(reason_text, '') <> '' and {w} group by 1 order by 2 desc limit 10""", p)
     if df.empty:
         sys.exit("Keine Daten fuer diesen Filter")
-    df = df.iloc[::-1]
-    fig, (ax, bx) = plt.subplots(1, 2, figsize=(14, 0.3 * max(len(df), 10) + 1.8), gridspec_kw={"width_ratios": [1, 1.2]})
+    ohne = int((df.ausfall == 0).sum())
+    df = df[df.ausfall > 0]
+    df = (df.head(a.top) if a.top else df).iloc[::-1]
+    fig, ax = plt.subplots(figsize=(8, 0.22 * max(len(df), 14) + 2))
     ax.barh(df.line, df.quote, color=SERIES[7], height=0.7)
+    ax.set_ylim(-0.6, len(df) - 0.4)
+    ax.tick_params(axis="y", labelsize=8 if len(df) > 40 else 10)
     for y, (q, n) in enumerate(zip(df.quote, df.ausfall)):
         ax.text(q, y, f"  {q:.1f} % ({n:.0f})", va="center", fontsize=8, color=MUTED)
     ax.set_xlim(0, df.quote.max() * 1.35)
     ax.set_xlabel("ausgefallene Abfahrten (%)")
     ax.grid(axis="y", visible=False)
-    ax.set_title(title(a, "Ausfälle je Linie (Abfahrtstafeln)"), loc="left")
+    ax.set_title(title(a, f"Ausfälle je Linie (Abfahrtstafeln), alle {len(df)} Linien mit Ausfall") + (f"\n{ohne} weitere Linien ohne Ausfall" if ohne else ""), loc="left")
+    save(fig, a, "ausfaelle")
     reasons = reasons.iloc[::-1]
+    fig, bx = plt.subplots(figsize=(9, 0.4 * len(reasons) + 1.6))
     bx.barh([g[:60] for g in reasons.grund], reasons.n, color=SERIES[6], height=0.7)
     bx.set_xlabel("Anzahl Ausfälle")
     bx.grid(axis="y", visible=False)
-    bx.set_title("Häufigste Gründe (mit Angabe)", loc="left")
-    save(fig, a, "ausfaelle")
+    bx.set_title(title(a, "Häufigste Ausfallgründe (nur Ausfälle mit Angabe)"), loc="left")
+    save(fig, a, "ausfaelle-gruende")
 
 
 def top_lines(df: pd.DataFrame, a) -> list[str]:
     if df.empty:
         sys.exit("Keine Daten fuer diesen Filter")
     if a.linie:
-        return [l for l in a.linie if l in set(df.line)]
-    return df.groupby("line").n.sum().nlargest(a.top or 8).index.sort_values().tolist()
+        missing = [l for l in a.linie if l not in set(df.line)]
+        if missing:
+            print(f"Ohne Daten fuer diesen Filter: {', '.join(missing)}", file=sys.stderr)
+        return [l for l in a.linie if l not in missing]
+    lines = df.groupby("line").n.sum()
+    return sorted((lines.nlargest(a.top) if a.top else lines).index, key=line_order)
+
+
+def line_order(line: str) -> tuple:
+    """S1, S2, ..., U1, ..., X3, X22, RE5, RB31, 5: Buchstaben, dann Zahl numerisch."""
+    head = line.rstrip("0123456789")
+    tail = line[len(head):]
+    return (head == "", head, int(tail) if tail else 0)
 
 
 ANALYSEN = {
@@ -266,7 +303,7 @@ def main(argv=None) -> None:
         p.add_argument("--bis", help="Datum JJJJ-MM-TT (einschliesslich)")
         p.add_argument("--wochentage", nargs="+", type=int, choices=range(1, 8), metavar="1-7", help="1 = Mo … 7 = So, z. B. 1 2 3 4 5")
         p.add_argument("--stunden", nargs=2, type=int, metavar=("VON", "BIS"), help="Stunden der Soll-Zeit, z. B. 6 9 fuer den Berufsverkehr")
-        p.add_argument("--top", type=int, help="nur die N Linien/Haltestellen mit den meisten Daten bzw. schlechtesten Werten")
+        p.add_argument("--top", type=int, help="nur die N Linien/Haltestellen mit den meisten Daten bzw. schlechtesten Werten (Standard: alle Linien)")
         p.add_argument("--min-n", type=int, default=50, help="Gruppen mit weniger Halten weglassen (Standard 50)")
         p.add_argument("--out", help="Zieldatei statt analyse/ausgabe/<analyse>.png")
         p.add_argument("--dpi", type=int, default=150)
