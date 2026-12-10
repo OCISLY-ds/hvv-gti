@@ -1,6 +1,6 @@
 # Auswertungen der Sammler-Daten
 
-Erzeugt mit `python3 analyse/auswertung.py alle` am 10.12.2026 13:31. Alle Linien der Kategorie, Pünktlichkeit = weniger als 3 min Verspätung.
+Erzeugt mit `python3 analyse/auswertung.py alle` am 10.12.2026 13:41. Alle Linien der Kategorie, Pünktlichkeit = weniger als 3 min Verspätung.
 
 ## S-Bahn
 

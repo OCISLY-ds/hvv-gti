@@ -51,7 +51,7 @@ def query(sql: str, params: list) -> pd.DataFrame:
     with psycopg.connect(dsn(), options="-c statement_timeout=300000") as conn, conn.cursor() as cur:
         cur.execute(sql, params)
         df = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
-    num = [c for c in df.columns if df[c].dtype == object and c not in ("line", "station", "grund", "tag")]
+    num = [c for c in df.columns if df[c].dtype == object and c not in ("line", "station", "grund", "tag", "von", "bis")]
     return df.astype({c: float for c in num})  # numeric kommt als Decimal
 
 
@@ -84,7 +84,6 @@ def where(a, table="hvv_stop") -> tuple[str, list]:
 
 
 def title(a, text: str) -> str:
-    span = f"{a.von or 'Beginn'} – {a.bis or 'heute'}"
     extra = [f"Linie {', '.join(a.linie)}"] if a.linie else []
     if getattr(a, "mode", None) and not a.linie:
         extra.append(", ".join(MODES[m] for m in a.mode))
@@ -94,7 +93,7 @@ def title(a, text: str) -> str:
         extra.append(f"{WEEKDAYS[days[0] - 1]}–{WEEKDAYS[days[-1] - 1]}" if run else " ".join(WEEKDAYS[d - 1] for d in days))
     if a.stunden:
         extra.append(f"{a.stunden[0]}–{a.stunden[1]} Uhr")
-    return f"{text}\n{span}" + (" · " + " · ".join(extra) if extra else "")
+    return text + ("\n" + " · ".join(extra) if extra else "")  # der Zeitraum steht unter der x-Achse (save)
 
 
 def save(fig, a, name: str, rect=(0, 0, 1, 1)) -> None:
@@ -102,14 +101,23 @@ def save(fig, a, name: str, rect=(0, 0, 1, 1)) -> None:
     path = Path(a.out) if a.out else OUT / f"{name}.png"
     if a.out and name.endswith("-gruende"):
         path = path.with_name(path.stem + "-gruende" + path.suffix)
-    fig.tight_layout(rect=rect)
+    # Zeitraum der tatsaechlich gezeigten Daten (Betriebstage), nicht nur der Filter: "28.10.2026 – 09.12.2026"
+    table = "hvv_event" if a.analyse == "ausfaelle" else "hvv_stop"
+    w, p = where(a, table)
+    if table == "hvv_event":
+        w += " and m = 'hvv_sweep_event'"
+    span = query(f"select min(({BTAG})::date) von, max(({BTAG})::date) bis from {table} where {w}", p).iloc[0]
+    if pd.notna(span.von):
+        fig.text(0.01, 0.01, f"Zeitraum: {span.von:%d.%m.%Y} – {span.bis:%d.%m.%Y}", color=MUTED, fontsize=9, ha="left", va="bottom")
+    fig.tight_layout(rect=(rect[0], max(rect[1], 0.35 / fig.get_figheight()), rect[2], rect[3]))  # unten Platz fuer den Zeitraum
     fig.savefig(path, dpi=a.dpi)
+    plt.close(fig)  # bei "alle" entstehen ueber 20 Bilder in einem Prozess
     print(path)
 
 
-def line_colors(lines: list[str]) -> dict[str, str]:
-    """Echte Linienfarben aus den Geofox-Icons in data/icons (wie im Routenplaner, /api/colors); Linien ohne Farbe im Icon
-    (RE, RB) bekommen die Reihenpalette in fester Reihenfolge."""
+def line_colors(lines: list[str], spare_palette: bool = True) -> dict[str, str]:
+    """Echte Linienfarben aus den Geofox-Icons in data/icons (wie im Routenplaner, /api/colors). Linien ohne Farbe im Icon
+    (RE, RB) bekommen in einem gemeinsamen Diagramm die Reihenpalette in fester Reihenfolge, in Einzelfeldern alle dieselbe Farbe."""
     sys.path.insert(0, str(ROOT))
     from hvv_gti.planer.icons import badge_color
 
@@ -118,7 +126,7 @@ def line_colors(lines: list[str]) -> dict[str, str]:
     for line in lines:
         svg = ROOT / "data" / "icons" / f"{line}.svg"
         color = badge_color(svg.read_text("utf-8", errors="ignore")) if svg.exists() else None
-        out[line] = color or next(spare, SERIES[-1])
+        out[line] = color or (next(spare, SERIES[-1]) if spare_palette else SERIES[0])
     return out
 
 
@@ -145,7 +153,7 @@ def line_chart(a, df: pd.DataFrame, lines: list[str], draw, label: str, name: st
         cols = 3
         rows = -(-len(lines) // cols)
         fig, axes = plt.subplots(rows, cols, figsize=(13, 2.4 * rows + 1), sharex=True, sharey=True, squeeze=False)
-        colors = line_colors(lines)
+        colors = line_colors(lines, spare_palette=False)
         for ax, line in zip(axes.flat, lines):
             for other in lines:
                 if other != line:
@@ -210,14 +218,15 @@ def tagesgang(a) -> None:
     clock = lambda h: f"{(h + DAY_START) % 24:02d}"
 
     def setup(ax):
-        ticks = range(first, last + 1, iv if iv >= 2 else 2)
+        ticks = range(first, last + 1, 4 if len(lines) > len(SERIES) else max(iv, 2))  # Einzelfelder sind schmal
         ax.set_xticks(list(ticks), [f"{clock(h)}:00" for h in ticks])
         ax.set_xlim(first, last)  # Achse beginnt mit dem Betriebsbeginn
         ax.set_ylim(bottom=min(0, df[col].min()))
-        ax.set_xlabel(f"Soll-Abfahrt, {iv}-h-Fenster (Betriebstag ab {DAY_START:02d}:00, Fahrten nach Mitternacht zählen zum Vortag)")
+        ax.set_xlabel(f"Soll-Abfahrt, {iv}-h-Fenster (Betriebstag ab {DAY_START:02d}:00)")
         ax.set_ylabel(f"{a.perzentil}. Perzentil Verspätung (min)" if col == "perz" else "mittlere Verspätung (min)")
 
-    line_chart(a, df, lines, lambda ax, d, **kw: ax.plot(d.x, d[col], marker="o", markersize=5, **kw),
+    # Punkte nur fuer die eigentliche Linie, nicht fuer die grauen Vergleichslinien der Einzelfelder (lw=1)
+    line_chart(a, df, lines, lambda ax, d, **kw: ax.plot(d.x, d[col], **({} if "lw" in kw else {"marker": "o", "markersize": 5}), **kw),
                f"Verspätung im Tagesverlauf ({iv}-h-Fenster)", "tagesgang", setup)
 
 
@@ -349,7 +358,7 @@ ANALYSEN = {
 MODES = {"S": "S-Bahn", "U": "U-Bahn", "X": "X-Busse", "R": "RE/RB", "B": "Bus 5", "F": "Fähren"}
 MODE_LINE = {"S": r"S\d", "U": r"U\d", "X": r"X\d", "R": r"R[EB]\d"}  # Ausfaelle: Verkehrsart aus dem Liniennamen
 KATEGORIEN = {"S": "s-bahn", "U": "u-bahn", "R": "regional"}  # Ordner unter analyse/diagramme/
-EXTRA = {("S", "tagesgang"): ["--intervall", "2", "--wochentage", "1", "2", "3", "4", "5"]}  # Sonderwuensche je Kategorie und Analyse
+EXTRA = {("S", "tagesgang"): ["--wochentage", "1", "2", "3", "4", "5"]}  # Sonderwuensche je Kategorie und Analyse
 REPO_DIR = Path(__file__).resolve().parent / "diagramme"
 
 
