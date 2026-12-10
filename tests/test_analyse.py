@@ -49,3 +49,27 @@ class WhereTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE, "pandas/matplotlib/psycopg fehlen (nur fuer analyse/ noetig)")
+class QualitaetsmonitorTest(unittest.TestCase):
+    PAGE = (
+        """<div class="c-chart js-teaser-chart" id="a" data-options='{&quot;title&quot;:{&quot;text&quot;:&quot;Pünktlichkeit S-Bahn - gesamtes Liniennetz&quot;},"""
+        """&quot;xAxis&quot;:{&quot;categories&quot;:[&quot;2026-Mrz&quot;,&quot;2026-Dez&quot;]},&quot;series&quot;:[{&quot;name&quot;:&quot;3-Min-Grenze&quot;,&quot;data&quot;:[94.3,{&quot;y&quot;:93.0}]},"""
+        """{&quot;name&quot;:&quot;6-Min-Grenze&quot;,&quot;data&quot;:[98.3,98.1]}]}'></div>"""
+        """<div class="c-chart js-teaser-chart" id="b" data-options='{&quot;title&quot;:{&quot;text&quot;:&quot;Pünktlichkeit S-Bahn - einzelne Linien&quot;},&quot;subtitle&quot;:{&quot;text&quot;:&quot;6-Min-Grenze&quot;},"""
+        """&quot;xAxis&quot;:{&quot;categories&quot;:[&quot;2026-Mrz&quot;,&quot;2026-Dez&quot;]},&quot;series&quot;:[{&quot;name&quot;:&quot;S7&quot;,&quot;data&quot;:[0,98.7]}]}'></div>"""
+    )
+
+    def test_parse_months_lines_and_missing_values(self):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analyse"))
+        import qualitaetsmonitor
+
+        rows = {(r["kennzahl"], r["zeitraum"], r["linie"]): r["wert"] for r in qualitaetsmonitor.parse(self.PAGE, "2026-12-10")}
+        self.assertEqual(rows[("puenktlich_3min", "2026-03", "Netz")], 94.3)
+        self.assertEqual(rows[("puenktlich_3min", "2026-12", "Netz")], 93.0)  # Punkt mit Kommentar: {"y": ...}
+        self.assertEqual(rows[("puenktlich_6min", "2026-12", "Netz")], 98.1)
+        self.assertEqual(rows[("puenktlich_6min", "2026-12", "S7")], 98.7)
+        self.assertNotIn(("puenktlich_6min", "2026-03", "S7"), rows)  # 0 = Linie fuhr nicht

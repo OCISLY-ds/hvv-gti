@@ -8,6 +8,7 @@ Halte ohne Echtzeit (delay_s leer) zaehlen nicht mit. Verbindung: HVV_DSN oder H
 
 import argparse
 import os
+from decimal import Decimal
 import sys
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def query(sql: str, params: list) -> pd.DataFrame:
     with psycopg.connect(dsn(), options="-c statement_timeout=300000") as conn, conn.cursor() as cur:
         cur.execute(sql, params)
         df = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
-    num = [c for c in df.columns if df[c].dtype == object and c not in ("line", "station", "grund", "tag", "von", "bis")]
+    num = [c for c in df.columns if len(df) and isinstance(df[c].iloc[0], Decimal)]
     return df.astype({c: float for c in num})  # numeric kommt als Decimal
 
 

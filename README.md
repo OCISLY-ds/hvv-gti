@@ -50,6 +50,10 @@ Halt als verspätet gilt). `tagesgang` kennt `--wert mittel|perzentil` und `--pe
 Für das Repo: `python3 analyse/auswertung.py alle` erzeugt jede Analyse einmal je Kategorie (S-Bahn, U-Bahn, RE/RB) in
 `analyse/diagramme/<s-bahn|u-bahn|regional>/` (versioniert, mit Übersicht in `analyse/diagramme/README.md`); danach committen und pushen.
 Einzelbilder ohne `--out` landen in `analyse/ausgabe/` (nicht in Git).
+`python3 analyse/qualitaetsmonitor.py` liest die Zahlen aus dem [HVV-Qualitätsmonitor S-Bahn](https://www.hvv.de/de/ueber-uns/der-hvv/zahlen-daten-fakten/qualitaetsmonitor/s-bahn)
+(stehen als Diagrammdaten im HTML: Pünktlichkeit 3-/6-Minuten-Grenze und Zuverlässigkeit, Netz und je Linie, monatlich ab Oktober 2025) in
+`analyse/hvv_qualitaetsmonitor_s-bahn.csv` und legt sie als `analyse/diagramme/s-bahn/vergleich-qualitaetsmonitor-{3min,6min}.png` neben unsere
+Messung. Der HVV veröffentlicht mit Verzug; neue Monate erscheinen im Vergleich, sobald man das Skript erneut laufen lässt (`--offline` nutzt nur die CSV).
 `analyse/montag_verspaetung.py` (S-Bahn an einem klassischen Montag, je Linie ein Bild) liest noch aus InfluxDB auf dem Pi; die Bilder liegen in `analyse/diagramme/montag-verspaetung/`.
 
 Standardmäßig sind **alle Linien** des Filters dabei (`--top` grenzt ein). Bis 8 Linien stehen in einem Diagramm mit fester Farbe je Linie, bei mehr Linien bekommt jede ein eigenes kleines Feld mit gleichen Achsen (die übrigen Linien grau im Hintergrund). Eine mit `--linie` genannte Linie ohne Daten wird gemeldet. `ausfaelle` zeigt alle Linien mit mindestens einem Ausfall und schreibt die Gründe in ein eigenes Bild (`ausfaelle-gruende.png`).
