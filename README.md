@@ -20,9 +20,9 @@ GTI (departureList, getVehicleMap) --> Collector (Docker) --> InfluxDB (Bucket h
 | Teil | Python-Code | Dateien außerhalb des Pakets | läuft auf |
 |---|---|---|---|
 | **Sammler** – fragt die GTI ab, schreibt InfluxDB und Spool-Pakete für GitHub | `hvv_gti/sammler/` (collector, network, sweep, trains, announcements, usage, influx, spool) | `docker-compose.yml` (Dienste `hvv-collector`, `hvv-shipper`), `grafana/`, `scripts/migrate_route_tags.py`, `scripts/add_line_logos.py` | Pi |
-| **Routenplaner** – Webserver, Planer, Push, 3D-Bahnhöfe, Einlesen in die TimescaleDB | `hvv_gti/planer/` (web, planner, push, webstats, tsdb, station*, icons, rastertiles, signals, extensions, geometry) | `map/`, `deploy/newhost/`, `scripts/build_stations.py`, `build_models.mjs`, `preview_station.py`, `fetch_signals.py`, `extract_places.py`, `tests/js/` | neue Maschine |
+| **Routenplaner** – Webserver, Planer, Push, 3D-Bahnhöfe, Einlesen in die TimescaleDB | `hvv_gti/planer/` (web, planner, flow, push, webstats, tsdb, station*, icons, rastertiles, signals, extensions, geometry) | `map/`, `deploy/newhost/`, `scripts/build_stations.py`, `build_models.mjs`, `preview_station.py`, `fetch_signals.py`, `extract_places.py`, `tests/js/` | neue Maschine |
 | **Gemeinsam** – GTI-Client, Konfiguration, Line Protocol, GitHub-Releases, Datentransfer (Export/Import) | `hvv_gti/gemeinsam/` (client, config, dedupe, lineproto, github, migrate) | | beide |
-| **Analyse** – Matplotlib-Auswertungen der Sammler-Daten | `analyse/auswertung.py` | Bilder in `analyse/ausgabe/` (nicht in Git) | wo die TimescaleDB erreichbar ist |
+| **Analyse** – Matplotlib-Auswertungen der Sammler-Daten | `analyse/auswertung.py`, `analyse/montag_verspaetung.py` | Bilder in `analyse/ausgabe/` (nicht in Git) | wo die TimescaleDB erreichbar ist |
 
 Die Befehle bleiben gleich (`python -m hvv_gti collect`, `serve-map`, `import-github` …), ebenso die Logger-Namen (`hvv_gti.collector` usw.).
 `map/` und `deploy/` sind bewusst nicht verschoben: die laufenden Container binden `map/data` und die Compose-Dateien über diese Pfade ein.
@@ -50,6 +50,7 @@ Halt als verspätet gilt). `tagesgang` kennt `--wert mittel|perzentil` und `--pe
 Für das Repo: `python3 analyse/auswertung.py alle` erzeugt jede Analyse einmal je Kategorie (S-Bahn, U-Bahn, RE/RB) in
 `analyse/diagramme/<s-bahn|u-bahn|regional>/` (versioniert, mit Übersicht in `analyse/diagramme/README.md`); danach committen und pushen.
 Einzelbilder ohne `--out` landen in `analyse/ausgabe/` (nicht in Git).
+`analyse/montag_verspaetung.py` (S-Bahn an einem klassischen Montag, je Linie ein Bild) liest noch aus InfluxDB auf dem Pi; die Bilder liegen in `analyse/diagramme/montag-verspaetung/`.
 
 Standardmäßig sind **alle Linien** des Filters dabei (`--top` grenzt ein). Bis 8 Linien stehen in einem Diagramm mit fester Farbe je Linie, bei mehr Linien bekommt jede ein eigenes kleines Feld mit gleichen Achsen (die übrigen Linien grau im Hintergrund). Eine mit `--linie` genannte Linie ohne Daten wird gemeldet. `ausfaelle` zeigt alle Linien mit mindestens einem Ausfall und schreibt die Gründe in ein eigenes Bild (`ausfaelle-gruende.png`).
 
@@ -229,6 +230,14 @@ Stand 20.10.2026 (live gemessen). Messpunkt ist immer die Abfahrt an der genannt
 | RE5, Richtung Cuxhaven | Abfahrt Stade Richtung Cuxhaven | |
 
 Ändert sich der Fahrplan (Ende der Bauarbeiten), taucht der Verkehr an den Messpunkten mit einem anderen Ziel auf. Der Collector schreibt ihn dann unter der Linie mit dem GTI-Ziel als `direction` und warnt einmal im Log. Dann `ROUTES` anpassen. Bei vollen Abfragelisten (`total >= max_list`) warnt er ebenfalls.
+
+## Verspätungskarte (`/delay.html`)
+
+Heatmap des S- und U-Bahn-Netzes: Abschnitte, auf denen Züge im Schnitt Zeit aufholen (grün) oder verlieren (rot). Auswahl nach Zeitraum, Tagesart (Mo–Fr, Sa, So/Feiertag), Tageszeit, Verkehrsmittel und Linie; Klick auf einen Abschnitt zeigt Mittelwert, Fehlerbereich, Anteil der Fahrten mit ±1 min und die Aufteilung nach Linie. Beide Fahrtrichtungen liegen nebeneinander (rechts gefahren).
+
+* **Rechenweg** (`hvv_gti/planer/flow.py`): `hvv_network_stop` hat keine Fahrt-ID. Die Fahrten werden über die geplanten Abstände der Abfahrten zwischen aufeinanderfolgenden Halten einer (Linie, Richtung) wieder verbunden; Wert = Verspätung in B minus Verspätung in A, gemittelt. Die Abstände stammen aus getVehicleMap (`map/seed/flow-edges.json` als Startdatei, `data/flow/edges.json` wächst im Betrieb, stündlich 1 Aufruf).
+* **Grenzen:** ganze Minuten (Mittelwerte über tausende Fahrten sind trotzdem auf Sekunden genau), in B zählt die Abfahrt (Haltezeit steckt im Abschnitt), am Endhalt die Ankunft, U3 (Ringlinie, gleiches Richtungsschild in beiden Richtungen) ist ungenauer, Ausfälle und Fahrten ohne Echtzeit fehlen.
+* **Betrieb:** Dienst `hvv-flow` (`python -m hvv_gti flow`, alle 30 min) schreibt Tagesdateien nach `data/flow/YYYY-MM-DD.json`; `hvv-map` liest nur diese Dateien (`/api/flow`, `/api/flow/shape`, `/api/flow/info`). Auf der zweiten Maschine mit TimescaleDB derselbe Befehl, die Messzeilen kommen über `TimescaleReader.stop_rows`. Start: `sudo docker compose up -d --build hvv-flow hvv-map`; die ersten Läufe rechnen die bis zu 60 letzten Tage nach (ca. 3 s je Tag).
 
 ## Live-Karte
 

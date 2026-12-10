@@ -261,6 +261,48 @@ def _background(name: str, fn, *args) -> None:
     threading.Thread(target=run, name=name, daemon=True).start()
 
 
+def _stats_reader(cfg: Config, timeout: float = 20.0):
+    """Leser fuer die Messdaten: TimescaleDB (neue Maschine, HVV_DB_URL) oder InfluxDB; None, wenn beides nicht eingerichtet ist."""
+    from .planer.planner import InfluxReader
+
+    if cfg.db_url:
+        from .planer.tsdb import TimescaleReader
+
+        return TimescaleReader(cfg.db_url, timeout)
+    token = cfg.influx_read_token or cfg.influx_token
+    return InfluxReader(cfg.influx_url, cfg.influx_org, cfg.influx_bucket, token, timeout) if token and cfg.influx_org else None
+
+
+def cmd_flow(cfg: Config, args: argparse.Namespace) -> int:
+    """Verspaetungskarte: Tagesdateien aus den Messdaten rechnen (einmal oder in einer Schleife)."""
+    from pathlib import Path
+
+    from .planer.flow import FlowJob, Topology
+    from .planer.web import SEED_DIR
+
+    reader = _stats_reader(cfg, timeout=180.0)
+    if reader is None:
+        print("Fehler: keine Messdaten konfiguriert (INFLUX_* oder HVV_DB_URL)", file=sys.stderr)
+        return 2
+    flow_dir = Path(args.flow_dir)
+    topology = Topology(flow_dir / "edges.json", SEED_DIR / "flow-edges.json")
+    client = None
+    if cfg.gti_user and cfg.gti_password:
+        client = _client(cfg)  # lernt stuendlich Abschnitte dazu (ein getVehicleMap-Aufruf)
+    job = FlowJob(reader, topology, flow_dir, client)
+    if args.once:
+        print(f"{job.run_once(pause=0.0)} Tage gerechnet")
+        return 0
+    stop = _stop_on_signal()
+    while not stop.is_set():
+        try:
+            job.run_once()
+        except OSError as exc:  # Messdatenspeicher gerade nicht erreichbar: beim naechsten Mal wieder
+            logging.getLogger("hvv_gti.flow").error("Messdaten: %s", exc)
+        stop.wait(args.interval)
+    return 0
+
+
 def cmd_serve_map(cfg: Config, args: argparse.Namespace) -> int:
     from pathlib import Path
 
@@ -288,7 +330,10 @@ def cmd_serve_map(cfg: Config, args: argparse.Namespace) -> int:
     planner = Planner(client, reliability, StationModels.load(SEED_DIR / "stations"))
     planner.shaper = feed.shape
     icons = IconStore(args.icons_dir, client)
-    app = web.MapApp(feed, icons, Path(args.static_dir), data_dir, planner, args.planner_rate, live=args.live_map)
+    from .planer.flow import Flow, Topology
+
+    flow = Flow(Path(args.flow_dir), Topology(Path(args.flow_dir) / "edges.json", SEED_DIR / "flow-edges.json"))
+    app = web.MapApp(feed, icons, Path(args.static_dir), data_dir, planner, args.planner_rate, live=args.live_map, flow=flow)
     # Frischer Host: Gleise und Linienlogos (daraus die Linienfarben) im Hintergrund nachholen, die Karte laeuft sofort
     if args.live_map and args.learn_span and not feed.tracks:
         _background("Gleise vorlernen", feed.learn, args.learn_span)
@@ -381,6 +426,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--formats", default="svg", help="svg,png")
     p.set_defaults(func=cmd_icons)
 
+    p = sub.add_parser("flow", help="Verspaetungskarte: Tagesdateien (Zeitgewinn/-verlust je Abschnitt) aus den Messdaten rechnen")
+    p.add_argument("--once", action="store_true", help="einmal rechnen und beenden")
+    p.add_argument("--interval", type=float, default=1800.0, help="Sekunden zwischen den Laeufen")
+    p.add_argument("--flow-dir", default="data/flow")
+    p.set_defaults(func=cmd_flow)
+
     p = sub.add_parser("serve-map", help="Routenplaner (und mit --live-map die Live-Karte) ausliefern")
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8090)
@@ -395,6 +446,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--static-dir", default="map/static")
     p.add_argument("--data-dir", default="map/data")
     p.add_argument("--icons-dir", default="data/icons")
+    p.add_argument("--flow-dir", default="data/flow", help="Tagesdateien der Verspaetungskarte (vom Befehl flow geschrieben)")
     p.set_defaults(func=cmd_serve_map)
     return parser
 

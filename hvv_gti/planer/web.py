@@ -582,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.app.push is None:
                     return self._json({"error": "Push ist nicht eingerichtet"}, HTTPStatus.NOT_FOUND)
                 return self._json({"key": self.app.push.public_key})
+            if path in ("/api/flow", "/api/flow/info", "/api/flow/shape"):
+                return self._flow(path)
             if path == "/api/colors":
                 return self._json(self.app.icons.colors())
             if path == "/healthz":
@@ -613,6 +615,49 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "GTI-Zugang abgelehnt"}, HTTPStatus.BAD_GATEWAY)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _flow(self, path: str) -> None:
+        """Verspaetungskarte: /api/flow/info (Zeitraum, Linien), /api/flow/shape (Abschnitte als GeoJSON), /api/flow?period=&day=&part=&lines=&mode="""
+        flow = self.app.flow
+        if flow is None:
+            return self._json({"error": "Verspaetungskarte nicht verfuegbar"}, HTTPStatus.NOT_FOUND)
+        if path == "/api/flow/shape":
+            feed = self.app.feed
+            flow.topology.refresh()
+            version = (feed.version, flow.topology.signature())
+            cached = self.app._flow_shape
+            if cached is None or cached[0] != version:
+                with feed._state_lock:
+                    tracks, stations = feed.tracks, feed.stations
+                    body = json.dumps(flow.shapes(tracks, stations), separators=(",", ":")).encode()
+                cached = self.app._flow_shape = (version, f'"f{version[0]}-{version[1]}-{len(body):x}"', body, gzip.compress(body, 6))
+            _, etag, body, packed = cached
+            headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+            if self.headers.get("If-None-Match") == etag:
+                return self._send(304, b"", "application/geo+json", headers)
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                headers["Content-Encoding"] = "gzip"
+                return self._send(200, packed, "application/geo+json", headers)
+            return self._send(200, body, "application/geo+json", headers)
+        if not self.app.limiter.allow(client_ip(self.client_address[0], self.headers.get("X-Forwarded-For"))):
+            return self._json({"error": "Zu viele Anfragen – bitte kurz warten."}, HTTPStatus.TOO_MANY_REQUESTS)
+        if path == "/api/flow/info":
+            return self._json(flow.info())
+        query = parse_qs(urlsplit(self.path).query)
+        arg = lambda name: (query.get(name, [""])[0] or "").strip()
+        try:
+            period = int(arg("period") or 30)
+            day = None if arg("day") in ("", "all") else int(arg("day"))
+            part = None if arg("part") in ("", "all") else int(arg("part"))
+            lines = {x for x in arg("lines").split(",") if x}
+            modes = {x for x in arg("mode").split(",") if x}
+            if not 1 <= period <= 365 or (day is not None and not 0 <= day <= 1) or (part is not None and not 0 <= part <= 4) or len(lines) > 40:
+                raise ValueError
+            if not all(re.fullmatch(r"[SU]\d{1,3}", l) for l in lines) or not modes <= {"S", "U"}:
+                raise ValueError
+        except ValueError:
+            return self._json({"error": "ungueltige Eingabe"}, HTTPStatus.BAD_REQUEST)
+        return self._json(flow.select(period, day, part, lines or None, modes or None))
 
     def _planner(self, path: str, body: dict | None = None) -> None:
         planner = self.app.planner
@@ -895,8 +940,10 @@ def client_ip(peer: str, forwarded: str | None) -> str:
 
 
 class MapApp:
-    def __init__(self, feed: VehicleFeed, icons: IconStore, static_dir: Path, data_dir: Path, planner=None, planner_rate: int = 60, live: bool = True):
+    def __init__(self, feed: VehicleFeed, icons: IconStore, static_dir: Path, data_dir: Path, planner=None, planner_rate: int = 60, live: bool = True, flow=None):
         self.feed, self.icons, self.static_dir, self.data_dir, self.planner = feed, icons, static_dir, data_dir, planner
+        self.flow = flow  # Verspaetungskarte (hvv_gti/planer/flow.py), None = ausgeschaltet
+        self._flow_shape: tuple | None = None
         self.live = live  # False: nur Routenplaner, keine Fahrzeugabrufe (getVehicleMap) fuer die Karte
         self.limiter = RateLimiter(planner_rate)
         self.stats = None  # WebStats (hvv_gti/planer/webstats.py), wenn HVV_STATS_DB_URL gesetzt ist

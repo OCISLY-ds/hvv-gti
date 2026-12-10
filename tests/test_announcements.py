@@ -90,8 +90,9 @@ class ParseTest(unittest.TestCase):
 
     def test_tracked_lines_come_from_routes_and_corridor(self):
         self.assertTrue({"S5", "S7", "X30", "RE5", "234"} <= announcements.tracked_lines(Config()))
-        self.assertNotIn("RE5", announcements.tracked_lines(Config(routes=(), corridor=None)))
-        self.assertEqual(announcements.tracked_lines(Config(routes=(), corridor=CORRIDOR)), {line for line, _ in CORRIDOR.lines})
+        self.assertTrue({"S1", "S3", "U1", "U3"} <= announcements.tracked_lines(Config()))  # alle S-/U-Linien fuer die Verspaetungskarte
+        self.assertNotIn("RE5", announcements.tracked_lines(Config(routes=(), corridor=None, network=None)))
+        self.assertEqual(announcements.tracked_lines(Config(routes=(), corridor=CORRIDOR, network=None)), {line for line, _ in CORRIDOR.lines})
 
 
 class CollectTest(unittest.TestCase):

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f6f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1b1d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>HVV Verspätungskarte</title>
+<script>try{var t=localStorage.getItem("hvv.theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="delay.css">
+</head>
+<body>
+<main>
+<div id="stage">
+<div id="map" role="application" aria-label="Karte der S- und U-Bahn-Abschnitte, gefärbt nach Zeitgewinn und Zeitverlust"></div>
+
+<aside id="panel" aria-labelledby="ptitle">
+  <header>
+    <div>
+      <h1 id="ptitle">Verspätungskarte</h1>
+      <p id="sub">Wo S- und U-Bahnen Zeit aufholen und wo sie welche verlieren</p>
+    </div>
+    <button type="button" id="fold" class="ico" aria-expanded="true" aria-controls="body" aria-label="Bedienfeld einklappen"><span class="chev" aria-hidden="true"></span></button>
+  </header>
+
+  <div id="body">
+    <div class="legend" aria-label="Farbskala">
+      <div class="bar" id="bar" aria-hidden="true"></div>
+      <div class="ticks"><span id="t-lo">−60 s</span><span>0</span><span id="t-hi">+60 s</span></div>
+      <div class="cap"><span>aufgeholt</span><span>verloren</span></div>
+      <p id="scale-hint" class="hint"></p>
+    </div>
+
+    <form id="filters" onsubmit="return false">
+      <fieldset>
+        <legend>Verkehrsmittel</legend>
+        <div class="seg" id="f-mode" role="group">
+          <button type="button" data-v="" aria-pressed="true">Alle</button>
+          <button type="button" data-v="S" aria-pressed="false">S-Bahn</button>
+          <button type="button" data-v="U" aria-pressed="false">U-Bahn</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Zeitraum</legend>
+        <div class="seg" id="f-period" role="group">
+          <button type="button" data-v="7" aria-pressed="false">7 Tage</button>
+          <button type="button" data-v="30" aria-pressed="true">30 Tage</button>
+          <button type="button" data-v="90" aria-pressed="false">Alles</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Tagesart</legend>
+        <div class="seg" id="f-day" role="group">
+          <button type="button" data-v="" aria-pressed="true">Alle</button>
+          <button type="button" data-v="0" aria-pressed="false">Mo–Fr</button>
+          <button type="button" data-v="1" aria-pressed="false">Sa, So, Feiertag</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Tageszeit</legend>
+        <div class="seg wrap" id="f-part" role="group"></div>
+        <p class="hint">Ortszeit der planmäßigen Abfahrt am Anfang des Abschnitts.</p>
+      </fieldset>
+      <div class="row">
+        <label for="f-line">Linie</label>
+        <select id="f-line"><option value="">Alle Linien</option></select>
+      </div>
+      <div class="row">
+        <label for="f-scale">Farbskala</label>
+        <select id="f-scale">
+          <option value="auto" selected>Automatisch (Ausschnitt)</option>
+          <option value="30">±30 s je Abschnitt</option>
+          <option value="60">±60 s je Abschnitt</option>
+          <option value="120">±120 s je Abschnitt</option>
+        </select>
+      </div>
+    </form>
+
+    <p id="status" role="status">Lade Daten …</p>
+
+    <section aria-labelledby="h-worst">
+      <h2 id="h-worst">Größter Zeitverlust</h2>
+      <ol id="list-worst" class="rank"></ol>
+    </section>
+    <section aria-labelledby="h-best">
+      <h2 id="h-best">Größter Zeitgewinn</h2>
+      <ol id="list-best" class="rank"></ol>
+    </section>
+
+    <details class="how">
+      <summary>So wird gerechnet</summary>
+      <p>Für jede Fahrt wird die gemeldete Verspätung beim Halt B von der Verspätung beim vorigen Halt A abgezogen und über alle Fahrten gemittelt. Positiv (rot) heißt: Auf dem Abschnitt kommt Verspätung dazu, negativ (grün): Der Zug holt auf, meist wegen Fahrplanpuffer.</p>
+      <ul>
+        <li>Die Schnittstelle meldet ganze Minuten. Die Mittelwerte über tausende Fahrten sind trotzdem auf wenige Sekunden genau (± im Popup).</li>
+        <li>Gezählt wird die Abfahrt in B, die Haltezeit dort steckt also im Abschnitt.</li>
+        <li>Beide Richtungen sind getrennt, der Zug fährt rechts. Fahrten ohne Echtzeitdaten und Ausfälle fehlen.</li>
+        <li>U3 (Ringlinie): beide Fahrtrichtungen tragen dasselbe Richtungsschild, die Zuordnung ist dort ungenauer.</li>
+      </ul>
+    </details>
+
+    <div class="foot">
+      <a href="./">← Routenplaner</a>
+      <a href="#reasons" id="to-reasons">Gründe ↓</a>
+      <button type="button" id="theme" class="ico" aria-label="Hell/Dunkel umschalten"></button>
+    </div>
+  </div>
+</aside>
+
+</div>
+
+<section id="reasons" aria-labelledby="h-reasons" hidden>
+  <h2 id="h-reasons">Verspätungsgründe</h2>
+  <p class="lead">Anteil an den verspäteten Halten (mehr als 3 Minuten). Bei einem Zug kann es mehrere Verspätungsgründe geben.</p>
+  <ul id="reason-list" class="reasons"></ul>
+  <p id="reason-note" class="mute"></p>
+  <p id="reason-source" class="mute"></p>
+  <details class="how">
+    <summary>So wird zugeordnet</summary>
+    <p>Ein verspäteter Halt bekommt jeden Grund der Störungsmeldungen, die für seine Linie zum Zeitpunkt des Halts aktiv waren (Erfassung alle 5 Minuten). Ohne aktive Meldung mit Grund zählt er als „Keine Angabe“. Geplante Meldungen (langfristige Bauarbeiten, Hinweise) laufen oft wochenlang und erklären keine einzelne Verspätung, sie zählen nicht. Das ist eine zeitliche Zuordnung und kein Nachweis der Ursache.</p>
+    <ul>
+      <li><b>Betriebsablauf:</b> Betriebsstörung, Verkehrsaufkommen</li>
+      <li><b>Störungen an der Strecke:</b> Streckenblockade, ungeplante Sperrung</li>
+      <li><b>Bauarbeiten:</b> ungeplante Bauarbeiten und Reparaturen</li>
+      <li><b>Einsätze und Zwischenfälle:</b> Polizei, Feuerwehr, Unfall, Demonstration</li>
+      <li><b>Sonstiges:</b> Veranstaltungen und nicht zuordenbare Gründe</li>
+      <li>Meldungen ohne genannten Grund (etwa Aufzug außer Betrieb) zählen nicht als Grund.</li>
+    </ul>
+  </details>
+</section>
+</main>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/pmtiles.js"></script>
+<script src="delay.js"></script>
+</body>
+</html>

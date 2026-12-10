@@ -243,6 +243,18 @@ class TimescaleReader:
                 f"and time > now() - interval '{self.LOOKBACK}' and random() < 0.1 order by time desc limit 6000", (measurement, line))
         return [(float(t), float(v)) for t, v in rows]
 
+    def stop_rows(self, lo: float, hi: float, measurement: str = "hvv_network_stop") -> list[tuple[float, str, str, str, str, float]]:
+        """(planmaessige Zeit, Linie, Richtung, Halt, Art, Verspaetung s) aller Halte zwischen `lo` und `hi` (Unix-Sekunden), fuer die Verspaetungskarte."""
+        rows = self.query(
+            "select extract(epoch from time), line, direction, station, kind, delay_s from hvv_stop "
+            "where m = %s and delay_s is not null and time >= to_timestamp(%s) and time < to_timestamp(%s)", (measurement, lo, hi))
+        return [(float(t), line, direction, station, kind, float(v)) for t, line, direction, station, kind, v in rows]
+
+    def announcement_rows(self, lo: float, hi: float) -> list[tuple[float, str, str, bool]]:
+        """(Zeit, Linie, Grund, geplant) der aktiven Stoerungsmeldungen zwischen `lo` und `hi` (ein Punkt je Meldung und Erfassung)."""
+        rows = self.query("select extract(epoch from time), line, reason, planned from hvv_announcement where time >= to_timestamp(%s) and time < to_timestamp(%s)", (lo, hi))
+        return [(float(t), line, reason, planned == "true") for t, line, reason, planned in rows]
+
     def train_delays(self, line: str, station: str, direction: str) -> list[tuple[float, float]]:
         rows = self.query(
             "select extract(epoch from time), delay_min * 60 from hvv_train_stop where line = %s and station = %s and direction = %s and delay_min is not null "

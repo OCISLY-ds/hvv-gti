@@ -186,6 +186,36 @@ class InfluxReader:
                 continue
         return out
 
+    def stop_rows(self, lo: float, hi: float, measurement: str = "hvv_network_stop") -> list[tuple[float, str, str, str, str, float]]:
+        """(planmaessige Zeit, Linie, Richtung, Halt, Art, Verspaetung s) aller Halte zwischen `lo` und `hi` (Unix-Sekunden), fuer die Verspaetungskarte."""
+        flux = (
+            f'from(bucket: {flux_str(self.bucket)}) |> range(start: {int(lo)}, stop: {int(hi)}) '
+            f'|> filter(fn: (r) => r._measurement == {flux_str(measurement)} and r._field == "delay_s") '
+            '|> keep(columns: ["_time", "_value", "line", "direction", "station", "kind"])'
+        )
+        out = []
+        for row in self.query(flux):
+            try:
+                out.append((datetime.fromisoformat(row["_time"].replace("Z", "+00:00")).timestamp(), row["line"], row["direction"], row["station"], row["kind"], float(row["_value"])))
+            except (KeyError, ValueError):
+                continue
+        return out
+
+    def announcement_rows(self, lo: float, hi: float) -> list[tuple[float, str, str, bool]]:
+        """(Zeit, Linie, Grund, geplant) der aktiven Stoerungsmeldungen zwischen `lo` und `hi` (ein Punkt je Meldung und Erfassung)."""
+        flux = (
+            f'from(bucket: {flux_str(self.bucket)}) |> range(start: {int(lo)}, stop: {int(hi)}) '
+            '|> filter(fn: (r) => r._measurement == "hvv_announcement" and r._field == "version") '
+            '|> keep(columns: ["_time", "_value", "line", "reason", "planned"])'
+        )
+        out = []
+        for row in self.query(flux):
+            try:
+                out.append((datetime.fromisoformat(row["_time"].replace("Z", "+00:00")).timestamp(), row["line"], row["reason"], row.get("planned") == "true"))
+            except (KeyError, ValueError):
+                continue
+        return out
+
     def frequent(self, limit: int) -> list[tuple[str, str, str]]:
         """Je Linie die WARM_PER_LINE meistgemessenen Halte der letzten RANK_LOOKBACK, hoechstens `limit` (Messung, Linie, Halt) insgesamt
         (nur Messreihen mit Halt-fuer-Halt-Werten)."""
